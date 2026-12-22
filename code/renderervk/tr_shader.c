@@ -4910,6 +4910,7 @@ static void CreateInternalShaders( void ) {
 	tr.shadowShader = FinishShader();
 
 	InitShader( "<fnql_enemy_rim>", LIGHTMAP_NONE );
+	shader.needsNormal = qtrue;
 	stages[0].bundle[0].image[0] = tr.whiteImage;
 	stages[0].bundle[0].tcGen = TCGEN_TEXTURE;
 	stages[0].active = qtrue;
@@ -4918,6 +4919,7 @@ static void CreateInternalShaders( void ) {
 	tr.enemyRimShader = FinishShader();
 
 	InitShader( "<fnql_enemy_outline>", LIGHTMAP_NONE );
+	shader.needsNormal = qtrue;
 	stages[0].bundle[0].image[0] = tr.whiteImage;
 	stages[0].bundle[0].tcGen = TCGEN_TEXTURE;
 	stages[0].active = qtrue;

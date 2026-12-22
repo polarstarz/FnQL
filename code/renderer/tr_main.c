@@ -2697,6 +2697,11 @@ static void R_AddEntitySurfaces( void ) {
 			break;
 
 		case RT_MODEL:
+			// The shell samples outside its mask. Discard stale stencil values
+			// even when stencil shadows are disabled for this view.
+			if ( ent->e.customShader && tr.enemyOutlineShader && ent->e.customShader == tr.enemyOutlineShader->index ) {
+				tr.viewParms.passFlags |= VPF_CLEAR_STENCIL;
+			}
 			// we must set up parts of tr.or for model culling
 			R_RotateForEntity( ent, &tr.viewParms, &tr.or );
 

@@ -1345,6 +1345,12 @@ snapshot_history_tests = executable('fnql_snapshot_history_tests',
 )
 test('fnql_snapshot_history', snapshot_history_tests)
 
+player_highlight_tests = executable('fnql_player_highlight_tests',
+  'tests/player_highlight_tests.cpp',
+  cpp_args: common_cpp_args + ['-DDEDICATED'],
+)
+test('fnql_player_highlight', player_highlight_tests)
+
 input_compat_tests = executable('fnql_input_compat_tests',
   'tests/input_compat_tests.cpp',
   cpp_args: common_cpp_args,

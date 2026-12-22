@@ -2066,6 +2066,13 @@ typedef struct {
 extern backEndState_t	backEnd;
 extern trGlobals_t	tr;
 
+// The highlight shaders only consume positions, normals and the supplied
+// tint. Neither the light grid nor per-light surface lists feed these draws.
+static ID_INLINE qboolean R_IsPlayerHighlight( qhandle_t handle ) {
+	return handle && ( ( tr.enemyRimShader && handle == tr.enemyRimShader->index ) ||
+		( tr.enemyOutlineShader && handle == tr.enemyOutlineShader->index ) ) ? qtrue : qfalse;
+}
+
 extern int	gl_clamp_mode;
 
 extern glstate_t	glState;		// outside of TR since it shouldn't be cleared during ref re-init

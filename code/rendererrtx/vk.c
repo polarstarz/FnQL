@@ -19361,6 +19361,27 @@ void vk_bind_geometry( uint32_t flags )
 }
 
 
+// The mask already bound the original positions, UVs and indices. Only
+// binding zero changes for the shell. NULL reuses the mask for the clear.
+void vk_bind_outline_positions( const vec4_t *shell ) {
+	const VkDeviceSize original = vk.cmd->buf_offset[0];
+
+#ifdef USE_VBO
+	if ( tess.vboIndex ) {
+		return;
+	}
+#endif
+	if ( shell ) {
+		vk_bind_attr( 0, sizeof( shell[0] ), shell );
+	}
+	if ( !vk.geometry_buffer_size_new ) {
+		qvkCmdBindVertexBuffers( vk.cmd->command_buffer, 0, 1,
+			&vk.cmd->vertex_buffer, &vk.cmd->buf_offset[0] );
+	}
+	vk.cmd->buf_offset[0] = original;
+}
+
+
 void vk_bind_lighting( int stage, int bundle )
 {
 	bind_base = -1;

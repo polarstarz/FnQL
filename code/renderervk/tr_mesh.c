@@ -304,6 +304,7 @@ void R_AddMD3Surfaces( trRefEntity_t *ent,
 	int				cull;
 	int				lod;
 	int				fogNum = 0;
+	const qboolean highlight = R_IsPlayerHighlight( ent->e.customShader );
 	qboolean		personalModel;
 	qboolean		personalShadowCaster;
 #ifdef USE_PMLIGHT
@@ -374,12 +375,12 @@ void R_AddMD3Surfaces( trRefEntity_t *ent,
 		//
 		// set up lighting now that we know we aren't culled
 		//
-		if ( !personalModel || r_shadows->integer > 1 ) {
+		if ( !highlight && ( !personalModel || r_shadows->integer > 1 ) ) {
 			R_SetupEntityLighting( &tr.refdef, ent );
 		}
 
 #ifdef USE_PMLIGHT
-		if ( r_dlightMode->integer >= 2 && !personalModel ) {
+		if ( !highlight && r_dlightMode->integer >= 2 && !personalModel ) {
 			R_TransformDlights( tr.viewParms.num_dlights,
 				tr.viewParms.dlights, &tr.or );
 			for ( n = 0; n < tr.viewParms.num_dlights; n++ ) {

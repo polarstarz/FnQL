@@ -8,21 +8,16 @@ Cel-shaded model lighting, model outlines, first-person weapon outline tuning, m
 
 ## Player Highlighting
 
-Player highlighting is off by default. When enabled, it draws an extra pass on player models using a rimlight, a stencil outline, or both.
+Player highlighting is off by default. Rim light brightens the visible edges of a player’s model. The outline draws a solid border around the silhouette and needs a stencil buffer.
 
-- `cl_playerHighlight 0`: Disable player highlighting.
-- `cl_playerHighlight 1`: Enable rimlight only.
-- `cl_playerHighlight 2`: Enable stencil border only.
-- `cl_playerHighlight 3`: Enable both rimlight and stencil border.
+| Setting | Effect |
+| --- | --- |
+| `cl_playerHighlight 0` | Off |
+| `cl_playerHighlight 1` | Rim light |
+| `cl_playerHighlight 2` | Outline |
+| `cl_playerHighlight 3` | Both effects |
 
-Behavior notes:
-
-- Your own player model is excluded.
-- HUD-head and other `RDF_NOWORLDMODEL` scenes are excluded.
-- Corpses are excluded.
-- In team modes, both teams can be highlighted.
-- In non-team modes, highlighted players use the free-for-all color path.
-- The stencil border only appears when the active renderer has stencil support.
+In team games, FnQL uses the player’s team even if you force a bright or neutral skin. In free-for-all, everyone uses the same base color. Your own model, corpses and HUD portraits stay unmarked. If FnQL can’t match a model to a player in the current scene, it skips the highlight.
 
 ## Highlight Colors
 
@@ -40,19 +35,9 @@ Default values:
 - `cl_playerHighlightBlueColor "0 32 255"`
 - `cl_playerHighlightFreeColor "255 32 0"`
 
-The same base color drives both passes. The rimlight and outline use different internal alpha strengths so they read as separate effects instead of the same shell drawn twice.
+Both effects use the same RGB color. If you omit alpha, the rim starts at 112 and the outline at 208. A fourth value sets the starting alpha for both. Use `0` to hide both effects for that color.
 
-Overall pass intensity:
-
-- `cl_playerHighlightRimIntensity`: Multiplies rimlight opacity.
-- `cl_playerHighlightOutlineIntensity`: Multiplies stencil border opacity.
-
-Defaults:
-
-- `cl_playerHighlightRimIntensity "2.0"`
-- `cl_playerHighlightOutlineIntensity "2.0"`
-
-Both accept `0` through `2`. Use `0` to suppress that pass without changing the `cl_playerHighlight` bitmask. Values above `1` strengthen the pass until the final alpha reaches full opacity.
+`cl_playerHighlightRimIntensity` and `cl_playerHighlightOutlineIntensity` each range from `0` to `2` and default to `2`. A value of `1` uses the starting alpha. Higher values increase it up to 255. Set either intensity to `0` to hide just that effect without changing `cl_playerHighlight`.
 
 ## Enemy And Teammate Overrides
 
@@ -72,13 +57,7 @@ Override behavior:
 
 ## Outline Thickness
 
-- `cl_playerHighlightOutlineScale`: Controls stencil shell thickness.
-
-Default:
-
-- `cl_playerHighlightOutlineScale "1.01"`
-
-Keep this close to `1.0` unless you intentionally want a thicker border. Small changes are usually enough.
+`cl_playerHighlightOutlineScale` ranges from `1.001` to `1.25` and defaults to `1.01`. The border gets thinner with distance. Try `1.02` for a slightly thicker edge.
 
 ## Examples
 

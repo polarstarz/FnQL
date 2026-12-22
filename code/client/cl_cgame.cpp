@@ -31,6 +31,7 @@ extern "C" {
 #include "client_cvar_compat.hpp"
 #include "ql_font_bridge.hpp"
 #include "snapshot_history.hpp"
+#include "player_highlight.hpp"
 #include "../qcommon/netchan_safety.hpp"
 
 #include <algorithm>
@@ -59,34 +60,18 @@ extern botlib_export_t	*botlib_export;
 constexpr int kEnemyHighlightMaxModels = 1024;
 constexpr int kEnemyHighlightMaxSkins = 1024;
 constexpr int kEnemyHighlightMaxPending = 4096;
-constexpr float kEnemyHighlightMatchRadius = 64.0f;
+namespace highlight = fnql::highlight;
+using EnemyHighlightColor = highlight::Color;
 
-enum class EnemyHighlightColor {
-	None,
-	Red,
-	Blue,
-	Free,
-	Count
-};
-
-constexpr int kEnemyHighlightColorCount = static_cast<int>( EnemyHighlightColor::Count );
-
-static int EnemyHighlightColorIndex( EnemyHighlightColor color )
-{
-	return static_cast<int>( color );
-}
-
-using EnemyHighlightName = std::array<char, MAX_QPATH>;
-
-static std::array<EnemyHighlightName, kEnemyHighlightMaxModels> cl_enemyHighlightModelNames;
-static std::array<EnemyHighlightName, kEnemyHighlightMaxSkins> cl_enemyHighlightSkinNames;
+static std::array<bool, kEnemyHighlightMaxModels> cl_enemyHighlightModels;
+static std::array<highlight::Skin, kEnemyHighlightMaxSkins> cl_enemyHighlightSkins;
 static qhandle_t cl_enemyHighlightRimShader;
 static qhandle_t cl_enemyHighlightOutlineShader;
 
 struct clEnemyHighlightPending_t {
 	refEntity_t ent;
 	bool intShaderTime;
-	EnemyHighlightColor colorSlot;
+	highlight::Skin skin;
 };
 
 static std::array<clEnemyHighlightPending_t, kEnemyHighlightMaxPending> cl_enemyHighlightPending;
@@ -715,47 +700,11 @@ static void CL_ScaleRetailRefdef( refdef_t *refdef ) {
 
 
 static void CL_ClearEnemyHighlightState( void ) {
-	cl_enemyHighlightModelNames.fill( EnemyHighlightName{} );
-	cl_enemyHighlightSkinNames.fill( EnemyHighlightName{} );
+	cl_enemyHighlightModels.fill( false );
+	cl_enemyHighlightSkins.fill( highlight::Skin::Other );
 	cl_enemyHighlightRimShader = 0;
 	cl_enemyHighlightOutlineShader = 0;
 	cl_enemyHighlightNumPending = 0;
-}
-
-
-static void CL_RecordEnemyHighlightModel( qhandle_t handle, const char *name ) {
-	if ( handle <= 0 || handle >= kEnemyHighlightMaxModels || !name ) {
-		return;
-	}
-
-	Q_strncpyz( cl_enemyHighlightModelNames[handle].data(), name, cl_enemyHighlightModelNames[handle].size() );
-}
-
-
-static void CL_RecordEnemyHighlightSkin( qhandle_t handle, const char *name ) {
-	if ( handle <= 0 || handle >= kEnemyHighlightMaxSkins || !name ) {
-		return;
-	}
-
-	Q_strncpyz( cl_enemyHighlightSkinNames[handle].data(), name, cl_enemyHighlightSkinNames[handle].size() );
-}
-
-
-static const char *CL_GetEnemyHighlightModelName( qhandle_t handle ) {
-	if ( handle <= 0 || handle >= kEnemyHighlightMaxModels || !cl_enemyHighlightModelNames[handle][0] ) {
-		return nullptr;
-	}
-
-	return cl_enemyHighlightModelNames[handle].data();
-}
-
-
-static const char *CL_GetEnemyHighlightSkinName( qhandle_t handle ) {
-	if ( handle <= 0 || handle >= kEnemyHighlightMaxSkins || !cl_enemyHighlightSkinNames[handle][0] ) {
-		return nullptr;
-	}
-
-	return cl_enemyHighlightSkinNames[handle].data();
 }
 
 
@@ -792,56 +741,28 @@ static bool CL_IsEnemyHighlightPlayerSkin( const char *name ) {
 }
 
 
-static bool CL_IsEnemyHighlightRedSkin( const char *name ) {
-	return CL_IsEnemyHighlightPlayerSkin( name ) && strstr( name, "_red.skin" ) != nullptr;
+// Classify once at registration, even when highlighting is currently off.
+static void CL_RecordEnemyHighlightModel( qhandle_t handle, const char *name ) {
+	if ( handle > 0 && handle < kEnemyHighlightMaxModels ) {
+		cl_enemyHighlightModels[handle] = CL_IsEnemyHighlightPlayerModel( name );
+	}
 }
 
 
-static bool CL_IsEnemyHighlightBlueSkin( const char *name ) {
-	return CL_IsEnemyHighlightPlayerSkin( name ) && strstr( name, "_blue.skin" ) != nullptr;
-}
-
-
-static void CL_GetEnemyHighlightMatchOrigin( const refEntity_t *ent, vec3_t outOrigin ) {
-	if ( ( ent->renderfx & RF_LIGHTING_ORIGIN ) != 0 ) {
-		VectorCopy( ent->lightingOrigin, outOrigin );
+static void CL_RecordEnemyHighlightSkin( qhandle_t handle, const char *name ) {
+	if ( handle <= 0 || handle >= kEnemyHighlightMaxSkins ) {
 		return;
 	}
-
-	VectorCopy( ent->origin, outOrigin );
-}
-
-
-static const entityState_t *CL_FindEnemyHighlightPlayerState( const refEntity_t *ent ) {
-	const entityState_t *best = nullptr;
-	vec3_t matchOrigin;
-	float bestDistSq = Square( kEnemyHighlightMatchRadius );
-	int i;
-
-	if ( !cl.snap.valid ) {
-		return nullptr;
+	highlight::Skin &skin = cl_enemyHighlightSkins[handle];
+	if ( !CL_IsEnemyHighlightPlayerSkin( name ) ) {
+		skin = highlight::Skin::Other;
+	} else if ( COM_CompareExtension( name, "_red.skin" ) ) {
+		skin = highlight::Skin::Red;
+	} else if ( COM_CompareExtension( name, "_blue.skin" ) ) {
+		skin = highlight::Skin::Blue;
+	} else {
+		skin = highlight::Skin::Neutral;
 	}
-
-	CL_GetEnemyHighlightMatchOrigin( ent, matchOrigin );
-
-	for ( i = 0; i < cl.snap.numEntities; i++ ) {
-		const entityState_t *state = &cl.parseEntities[ fnql::snapshot::EntityIndex( cl.snap.parseEntitiesNum, i, MAX_PARSE_ENTITIES - 1 ) ];
-		float distSq;
-
-		if ( state->eType != ET_PLAYER ) {
-			continue;
-		}
-
-		distSq = DistanceSquared( matchOrigin, state->origin );
-		if ( distSq > bestDistSq ) {
-			continue;
-		}
-
-		bestDistSq = distSq;
-		best = state;
-	}
-
-	return best;
 }
 
 
@@ -859,277 +780,145 @@ static const cvar_t *CL_GetEnemyHighlightColorCvar( EnemyHighlightColor colorSlo
 }
 
 
-static const cvar_t *CL_GetEnemyHighlightOverrideColorCvar( EnemyHighlightColor colorSlot ) {
-	int localTeam;
-
+static const cvar_t *CL_GetEnemyHighlightOverrideColorCvar( EnemyHighlightColor colorSlot, int localTeam ) {
 	if ( colorSlot == EnemyHighlightColor::Free ) {
-		return ( cl_playerHighlightEnemyColor && cl_playerHighlightEnemyColor->string[0] ) ? cl_playerHighlightEnemyColor : nullptr;
+		return cl_playerHighlightEnemyColor;
+	}
+	if ( localTeam != TEAM_RED && localTeam != TEAM_BLUE ) {
+		return nullptr;
+	}
+	const bool sameTeam = ( colorSlot == EnemyHighlightColor::Red ) == ( localTeam == TEAM_RED );
+	return sameTeam ? cl_playerHighlightTeammateColor : cl_playerHighlightEnemyColor;
+}
+
+
+struct clHighlightColors_t {
+	color4ub_t rim;
+	color4ub_t outline;
+	bool ready;
+};
+
+
+static void CL_GetEnemyHighlightColors( EnemyHighlightColor slot, int localTeam, clHighlightColors_t &colors ) {
+	const cvar_t *source = CL_GetEnemyHighlightOverrideColorCvar( slot, localTeam );
+	if ( !source || !source->string[0] ) {
+		source = CL_GetEnemyHighlightColorCvar( slot );
 	}
 
-	localTeam = cl.snap.ps.persistant[PERS_TEAM];
-	if ( localTeam == TEAM_RED ) {
-		if ( colorSlot == EnemyHighlightColor::Red ) {
-			return ( cl_playerHighlightTeammateColor && cl_playerHighlightTeammateColor->string[0] ) ? cl_playerHighlightTeammateColor : nullptr;
+	color4ub_t base = slot == EnemyHighlightColor::Blue ?
+		color4ub_t{ { 0, 32, 255, 0 } } : color4ub_t{ { 255, 32, 0, 0 } };
+	int count = 0;
+	if ( source && source->string[0] ) {
+		char buffer[MAX_CVAR_VALUE_STRING];
+		char *parts[4];
+		Q_strncpyz( buffer, source->string, sizeof( buffer ) );
+		count = Com_Split( buffer, parts, 4, ' ' );
+		if ( count == 4 && !parts[3][0] ) {
+			count = 3;
 		}
-
-		if ( colorSlot == EnemyHighlightColor::Blue ) {
-			return ( cl_playerHighlightEnemyColor && cl_playerHighlightEnemyColor->string[0] ) ? cl_playerHighlightEnemyColor : nullptr;
+		if ( count >= 3 ) {
+			for ( int i = 0; i < count; ++i ) {
+				const float value = Q_atof( parts[i] );
+				base.rgba[i] = value > 0.0f ? static_cast<byte>( std::min( value + 0.5f, 255.0f ) ) : 0;
+			}
 		}
 	}
-
-	if ( localTeam == TEAM_BLUE ) {
-		if ( colorSlot == EnemyHighlightColor::Blue ) {
-			return ( cl_playerHighlightTeammateColor && cl_playerHighlightTeammateColor->string[0] ) ? cl_playerHighlightTeammateColor : nullptr;
-		}
-
-		if ( colorSlot == EnemyHighlightColor::Red ) {
-			return ( cl_playerHighlightEnemyColor && cl_playerHighlightEnemyColor->string[0] ) ? cl_playerHighlightEnemyColor : nullptr;
-		}
-	}
-
-	return nullptr;
+	colors.rim = colors.outline = base;
+	colors.rim.rgba[3] = highlight::ScaleAlpha( count == 4 ? base.rgba[3] : 112, cl_playerHighlightRimIntensity->value );
+	colors.outline.rgba[3] = highlight::ScaleAlpha( count == 4 ? base.rgba[3] : 208, cl_playerHighlightOutlineIntensity->value );
+	colors.ready = true;
 }
 
 
-static byte CL_ParseEnemyHighlightColorComponent( const char *part ) {
-	return static_cast<byte>( std::clamp( Q_atof( part ), 0.0f, 255.0f ) + 0.5f );
-}
-
-
-static void CL_ParseEnemyHighlightColorString( const char *string, const color4ub_t *defaultColor, color4ub_t *outColor ) {
-	std::array<char, MAX_CVAR_VALUE_STRING> buffer;
-	char *parts[4];
-	int i;
-	int count;
-
-	*outColor = *defaultColor;
-
-	if ( !string || !string[0] ) {
-		return;
-	}
-
-	Q_strncpyz( buffer.data(), string, static_cast<int>( buffer.size() ) );
-	count = Com_Split( buffer.data(), parts, 4, ' ' );
-	if ( count < 3 ) {
-		return;
-	}
-
-	for ( i = 0; i < 3; i++ ) {
-		outColor->rgba[i] = CL_ParseEnemyHighlightColorComponent( parts[i] );
-	}
-
-	if ( count >= 4 ) {
-		outColor->rgba[3] = CL_ParseEnemyHighlightColorComponent( parts[3] );
-	}
-}
-
-
-static byte CL_ScaleEnemyHighlightAlpha( byte alpha, const cvar_t *intensityCvar ) {
-	const float intensity = intensityCvar ? std::clamp( intensityCvar->value, 0.0f, 2.0f ) : 1.0f;
-	const int value = static_cast<int>( static_cast<float>( alpha ) * intensity + 0.5f );
-
-	return static_cast<byte>( std::clamp( value, 0, 255 ) );
-}
-
-
-static void CL_GetEnemyHighlightPassColor( EnemyHighlightColor colorSlot, byte defaultAlpha, const cvar_t *intensityCvar, color4ub_t *outColor ) {
-	color4ub_t defaultColor;
-	const cvar_t *cvar;
-
-	switch ( colorSlot ) {
-		case EnemyHighlightColor::Red:
-			defaultColor.rgba[0] = 208;
-			defaultColor.rgba[1] = 96;
-			defaultColor.rgba[2] = 96;
-			break;
-		case EnemyHighlightColor::Blue:
-			defaultColor.rgba[0] = 96;
-			defaultColor.rgba[1] = 144;
-			defaultColor.rgba[2] = 224;
-			break;
-		case EnemyHighlightColor::Free:
-			defaultColor.rgba[0] = 208;
-			defaultColor.rgba[1] = 96;
-			defaultColor.rgba[2] = 96;
-			break;
-		default:
-			defaultColor.rgba[0] = 0;
-			defaultColor.rgba[1] = 0;
-			defaultColor.rgba[2] = 0;
-			break;
-	}
-
-	defaultColor.rgba[3] = defaultAlpha;
-	cvar = CL_GetEnemyHighlightOverrideColorCvar( colorSlot );
-	if ( !cvar ) {
-		cvar = CL_GetEnemyHighlightColorCvar( colorSlot );
-	}
-	CL_ParseEnemyHighlightColorString( cvar ? cvar->string : nullptr, &defaultColor, outColor );
-	outColor->rgba[3] = CL_ScaleEnemyHighlightAlpha( outColor->rgba[3], intensityCvar );
-}
-
-
-static EnemyHighlightColor CL_GetEnemyHighlightColorSlot( const refEntity_t *ent ) {
-	const entityState_t *state;
-	const char *info;
-	const char *modelName;
-	const char *skinName;
-	int gametype;
-	vec3_t delta;
-	vec3_t matchOrigin;
-
+static int CL_EnemyHighlightPasses() {
 	if ( !cl_playerHighlight || !cl_playerHighlight->integer ) {
-		return EnemyHighlightColor::None;
+		return 0;
 	}
-
-	if ( !cl.snap.valid ) {
-		return EnemyHighlightColor::None;
-	}
-
-	if ( ent->reType != RT_MODEL || ent->customShader != 0 ||
-		( ent->renderfx & ( RF_THIRD_PERSON | RF_FIRST_PERSON | RF_DEPTHHACK | RF_CROSSHAIR ) ) != 0 ) {
-		return EnemyHighlightColor::None;
-	}
-
-	modelName = CL_GetEnemyHighlightModelName( ent->hModel );
-	skinName = CL_GetEnemyHighlightSkinName( ent->customSkin );
-
-	if ( !CL_IsEnemyHighlightPlayerModel( modelName ) && !CL_IsEnemyHighlightPlayerSkin( skinName ) ) {
-		return EnemyHighlightColor::None;
-	}
-
-	state = CL_FindEnemyHighlightPlayerState( ent );
-	CL_GetEnemyHighlightMatchOrigin( ent, matchOrigin );
-	VectorSubtract( matchOrigin, cl.snap.ps.origin, delta );
-	if ( state ) {
-		if ( state->clientNum == cl.snap.ps.clientNum || ( state->eFlags & EF_DEAD ) != 0 ) {
-			return EnemyHighlightColor::None;
-		}
-
-		/*
-		The local third-person model can be predicted ahead of the snapshot
-		playerstate. If another player is nearby, do not let a looser snapshot
-		match override a stronger local-player origin match.
-		*/
-		if ( DotProduct( delta, delta ) <= DistanceSquared( matchOrigin, state->origin ) ) {
-			return EnemyHighlightColor::None;
-		}
-	} else {
-		/*
-		Fallback when the current snapshot lookup does not find a stable player
-		match. Prefer lightingOrigin so multipart player models compare against
-		the shared player origin instead of head/tag attachment points.
-		*/
-		if ( DotProduct( delta, delta ) <= Square( kEnemyHighlightMatchRadius ) ) {
-			return EnemyHighlightColor::None;
-		}
-	}
-
-	info = cl.gameState.stringData + cl.gameState.stringOffsets[CS_SERVERINFO];
-	gametype = std::atoi( Info_ValueForKey( info, "g_gametype" ) );
-
-	if ( gametype >= GT_TEAM ) {
-		if ( CL_IsEnemyHighlightRedSkin( skinName ) ) {
-			return EnemyHighlightColor::Red;
-		}
-
-		if ( CL_IsEnemyHighlightBlueSkin( skinName ) ) {
-			return EnemyHighlightColor::Blue;
-		}
-
-		return EnemyHighlightColor::None;
-	}
-
-	return EnemyHighlightColor::Free;
-}
-
-
-static void CL_QueueEnemyHighlightRefEntity( const refEntity_t *ent, qboolean intShaderTime, EnemyHighlightColor colorSlot ) {
-	if ( cl_enemyHighlightNumPending >= kEnemyHighlightMaxPending ) {
-		return;
-	}
-
-	cl_enemyHighlightPending[cl_enemyHighlightNumPending].ent = *ent;
-	cl_enemyHighlightPending[cl_enemyHighlightNumPending].intShaderTime = intShaderTime != qfalse;
-	cl_enemyHighlightPending[cl_enemyHighlightNumPending].colorSlot = colorSlot;
-	cl_enemyHighlightNumPending++;
-}
-
-
-static void CL_EnsureEnemyHighlightShaders( void ) {
-	if ( !cl_enemyHighlightRimShader ) {
-		cl_enemyHighlightRimShader = re.RegisterShader( "<fnql_enemy_rim>" );
-	}
-
-	if ( !cl_enemyHighlightOutlineShader ) {
-		cl_enemyHighlightOutlineShader = re.RegisterShader( "<fnql_enemy_outline>" );
-	}
+	return highlight::ActivePasses( cl_playerHighlight->integer, cl_playerHighlightRimIntensity->value,
+		cl_playerHighlightOutlineIntensity->value, cls.glconfig.stencilBits );
 }
 
 
 static void CL_AddEnemyHighlightRefEntity( const refEntity_t *ent, qboolean intShaderTime ) {
-	EnemyHighlightColor colorSlot;
-
 	re.AddRefEntityToScene( ent, intShaderTime );
 
-	colorSlot = CL_GetEnemyHighlightColorSlot( ent );
-	if ( colorSlot == EnemyHighlightColor::None ) {
+	if ( !CL_EnemyHighlightPasses() || !cl.snap.valid || !highlight::Candidate( *ent ) ||
+		cl_enemyHighlightNumPending >= kEnemyHighlightMaxPending ) {
 		return;
 	}
-
-	CL_QueueEnemyHighlightRefEntity( ent, intShaderTime, colorSlot );
+	const highlight::Skin skin = ent->customSkin > 0 && ent->customSkin < kEnemyHighlightMaxSkins ?
+		cl_enemyHighlightSkins[ent->customSkin] : highlight::Skin::Other;
+	if ( skin == highlight::Skin::Other && ( ent->hModel <= 0 || ent->hModel >= kEnemyHighlightMaxModels ||
+		!cl_enemyHighlightModels[ent->hModel] ) ) {
+		return;
+	}
+	cl_enemyHighlightPending[cl_enemyHighlightNumPending++] = { *ent, intShaderTime != qfalse, skin };
 }
 
 
 static void CL_FlushEnemyHighlightRefEntities( const refdef_t *fd ) {
-	color4ub_t rimColors[kEnemyHighlightColorCount];
-	color4ub_t outlineColors[kEnemyHighlightColorCount];
-	int i;
-
-	if ( cl_enemyHighlightNumPending <= 0 ) {
-		return;
-	}
-
-	if ( !cl_playerHighlight || !cl_playerHighlight->integer || !fd || ( fd->rdflags & RDF_NOWORLDMODEL ) != 0 ) {
-		cl_enemyHighlightNumPending = 0;
-		return;
-	}
-
-	CL_EnsureEnemyHighlightShaders();
-	for ( i = EnemyHighlightColorIndex( EnemyHighlightColor::Red ); i < kEnemyHighlightColorCount; i++ ) {
-		const EnemyHighlightColor colorSlot = static_cast<EnemyHighlightColor>( i );
-		CL_GetEnemyHighlightPassColor( colorSlot, 112, cl_playerHighlightRimIntensity, &rimColors[i] );
-		CL_GetEnemyHighlightPassColor( colorSlot, 208, cl_playerHighlightOutlineIntensity, &outlineColors[i] );
-	}
-
-	for ( i = 0; i < cl_enemyHighlightNumPending; i++ ) {
-		const clEnemyHighlightPending_t *pending = &cl_enemyHighlightPending[i];
-		const int colorIndex = EnemyHighlightColorIndex( pending->colorSlot );
-		const color4ub_t *rimColor = &rimColors[colorIndex];
-		const color4ub_t *outlineColor = &outlineColors[colorIndex];
-		refEntity_t highlight = pending->ent;
-
-		if ( ( cl_playerHighlight->integer & 1 ) && cl_enemyHighlightRimShader && rimColor->rgba[3] != 0 ) {
-			highlight.customShader = cl_enemyHighlightRimShader;
-			highlight.renderfx |= RF_NOSHADOW;
-			highlight.shader = *rimColor;
-			highlight.shaderTexCoord[0] = 1.03f;
-			highlight.shaderTexCoord[1] = 0.0f;
-			re.AddRefEntityToScene( &highlight, ToQboolean( pending->intShaderTime ) );
-		}
-
-		if ( ( cl_playerHighlight->integer & 2 ) && cl_enemyHighlightOutlineShader && cls.glconfig.stencilBits > 0 && outlineColor->rgba[3] != 0 ) {
-			highlight = pending->ent;
-			highlight.customShader = cl_enemyHighlightOutlineShader;
-			highlight.renderfx |= RF_NOSHADOW;
-			highlight.shader = *outlineColor;
-			highlight.shaderTexCoord[0] = cl_playerHighlightOutlineScale ? cl_playerHighlightOutlineScale->value : 1.01f;
-			highlight.shaderTexCoord[1] = 0.0f;
-			re.AddRefEntityToScene( &highlight, ToQboolean( pending->intShaderTime ) );
-		}
-	}
-
+	const int count = cl_enemyHighlightNumPending;
 	cl_enemyHighlightNumPending = 0;
+	if ( !count || !fd || ( fd->rdflags & RDF_NOWORLDMODEL ) || !cl.snap.valid ) {
+		return;
+	}
+
+	const int passes = CL_EnemyHighlightPasses();
+	if ( !passes ) {
+		return;
+	}
+	highlight::PlayerMatcher players( cl, fd->time );
+
+	const char *info = cl.gameState.stringData + cl.gameState.stringOffsets[CS_SERVERINFO];
+	const bool teamGame = std::atoi( Info_ValueForKey( info, "g_gametype" ) ) >= GT_TEAM;
+	const int playerBase = cgvm && cgvm->dllExports ? highlight::RetailPlayers : CS_PLAYERS;
+	std::array<highlight::Team, MAX_CLIENTS> teams{};
+	std::array<clHighlightColors_t, static_cast<size_t>( EnemyHighlightColor::Count )> palette{};
+	for ( int i = 0; i < count; ++i ) {
+		const clEnemyHighlightPending_t &pending = cl_enemyHighlightPending[i];
+		const int client = players.Match( pending.ent );
+		if ( client < 0 ) {
+			continue;
+		}
+		if ( teamGame && teams[client] == highlight::Team::Unread ) {
+			const char *player = cl.gameState.stringData + cl.gameState.stringOffsets[playerBase + client];
+			teams[client] = highlight::ParseTeam( Info_ValueForKey( player, "t" ) );
+		}
+		const EnemyHighlightColor slot = highlight::PlayerColor( teamGame, teams[client], pending.skin );
+		if ( slot == EnemyHighlightColor::None ) {
+			continue;
+		}
+		clHighlightColors_t &colors = palette[static_cast<size_t>( slot )];
+		if ( !colors.ready ) {
+			CL_GetEnemyHighlightColors( slot, players.localTeam, colors );
+		}
+
+		refEntity_t entity = pending.ent;
+		entity.renderfx |= RF_NOSHADOW;
+		entity.shaderTexCoord[1] = 0.0f;
+		if ( ( passes & highlight::Rim ) && colors.rim.rgba[3] ) {
+			if ( !cl_enemyHighlightRimShader ) {
+				cl_enemyHighlightRimShader = re.RegisterShader( "<fnql_enemy_rim>" );
+			}
+			if ( cl_enemyHighlightRimShader ) {
+				entity.customShader = cl_enemyHighlightRimShader;
+				entity.shader = colors.rim;
+				entity.shaderTexCoord[0] = 1.03f;
+				re.AddRefEntityToScene( &entity, ToQboolean( pending.intShaderTime ) );
+			}
+		}
+		if ( ( passes & highlight::Outline ) && colors.outline.rgba[3] ) {
+			if ( !cl_enemyHighlightOutlineShader ) {
+				cl_enemyHighlightOutlineShader = re.RegisterShader( "<fnql_enemy_outline>" );
+			}
+			if ( cl_enemyHighlightOutlineShader ) {
+				entity.customShader = cl_enemyHighlightOutlineShader;
+				entity.shader = colors.outline;
+				entity.shaderTexCoord[0] = cl_playerHighlightOutlineScale->value;
+				re.AddRefEntityToScene( &entity, ToQboolean( pending.intShaderTime ) );
+			}
+		}
+	}
 }
 
 

@@ -5527,10 +5527,10 @@ void CL_Init( void ) {
 		"Self and corpses are excluded." );
 	cl_playerHighlightRimIntensity = Cvar_Get( "cl_playerHighlightRimIntensity", "2.0", CVAR_ARCHIVE );
 	Cvar_CheckRange( cl_playerHighlightRimIntensity, "0.0", "2.0", CV_FLOAT );
-	Cvar_SetDescription( cl_playerHighlightRimIntensity, "Overall rimlight opacity multiplier for player highlighting; 0 disables the rimlight pass and 1 preserves the default strength." );
+	Cvar_SetDescription( cl_playerHighlightRimIntensity, "Rim light intensity. 0 turns it off, 1 uses the base alpha and 2 is the default." );
 	cl_playerHighlightOutlineIntensity = Cvar_Get( "cl_playerHighlightOutlineIntensity", "2.0", CVAR_ARCHIVE );
 	Cvar_CheckRange( cl_playerHighlightOutlineIntensity, "0.0", "2.0", CV_FLOAT );
-	Cvar_SetDescription( cl_playerHighlightOutlineIntensity, "Overall stencil border opacity multiplier for player highlighting; 0 disables the outline pass and 1 preserves the default strength." );
+	Cvar_SetDescription( cl_playerHighlightOutlineIntensity, "Player outline intensity. 0 turns it off, 1 uses the base alpha and 2 is the default." );
 	cl_playerHighlightOutlineScale = Cvar_Get( "cl_playerHighlightOutlineScale", "1.01", CVAR_ARCHIVE );
 	Cvar_CheckRange( cl_playerHighlightOutlineScale, "1.001", "1.250", CV_FLOAT );
 	Cvar_SetDescription( cl_playerHighlightOutlineScale, "Relative thickness factor applied to the highlight stencil border shell." );

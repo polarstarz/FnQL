@@ -82,6 +82,12 @@ one-way import; the next write lands at the root and retail's files are never
 written. Keep those namespaces separate and preserve profile loose files ahead
 of install packages in the search order.
 
+## Bot decisions
+
+[Bot movement, goals and weapons](BOTLIB.md) explains why retail qagame
+asks for weapon 0, how the engine scores pickups, and which modules exchange
+the extended goal record.
+
 ## Reference Baselines
 
 Local checkout and install paths are intentionally kept in [`AGENTS.md`](../../AGENTS.md)

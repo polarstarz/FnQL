@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "aasfile.h"
 #include "botlib.h"
 #include "be_aas.h"
+#include "be_aas_def.h"
 #include "be_aas_funcs.h"
 #include "be_interface.h"
 
@@ -190,7 +191,7 @@ void BotInitMoveState(int handle, bot_initmove_t *initmove)
 	bot_movestate_t *ms;
 
 	ms = BotMoveStateFromHandle(handle);
-	if (!ms) return;
+	if (!ms || !initmove) return;
 	VectorCopy(initmove->origin, ms->origin);
 	VectorCopy(initmove->velocity, ms->velocity);
 	VectorCopy(initmove->viewoffset, ms->viewoffset);
@@ -305,6 +306,7 @@ int BotReachabilityArea(vec3_t origin, int client)
 	vec3_t org, end, mins, maxs, up = {0, 0, 1};
 	bsp_trace_t bsptrace;
 	aas_trace_t trace;
+	if (!origin || !aasworld.initialized) return 0;
 
 	//check if the bot is standing on something
 	AAS_PresenceTypeBoundingBox(PRESENCE_CROUCH, mins, maxs);
@@ -318,7 +320,9 @@ int BotReachabilityArea(vec3_t origin, int client)
 			return BotFuzzyPointReachabilityArea(origin);
 		} //end if
 
+		if (bsptrace.ent < 0 || bsptrace.ent >= aasworld.maxentities) return 0;
 		modelnum = AAS_EntityModelindex(bsptrace.ent);
+		if (modelnum < 0 || modelnum >= MAX_MODELS) return 0;
 		modeltype = modeltypes[modelnum];
 
 		//if standing on a func_plat or func_bobbing then the bot is assumed to be
@@ -569,6 +573,8 @@ static int BotOnTopOfEntity(bot_movestate_t *ms)
 static int BotValidTravel(vec3_t origin, aas_reachability_t *reach, int travelflags)
 {
 	//if the reachability uses an unwanted travel type
+	if (reach->areanum <= 0 || reach->areanum >= aasworld.numareas) return qfalse;
+	if ((aasworld.areasettings[reach->areanum].areaflags & AREA_DISABLED)) return qfalse;
 	if (AAS_TravelFlagForType(reach->traveltype) & ~travelflags) return qfalse;
 	//don't go into areas with bad travel types
 	if (AAS_AreaContentsTravelFlags(reach->areanum) & ~travelflags) return qfalse;
@@ -697,8 +703,7 @@ static int BotAvoidSpots(vec3_t origin, aas_reachability_t *reach, bot_avoidspot
 		} //end if
 		else
 		{
-			VectorDistanceSquared(avoidspots[i].origin, reach->end);
-			// if the reachability leads closer to the avoid spot
+			// Retail tests the approach to the launch point here (0x4a0770).
 			if (squareddist < squaredradius && 
 				VectorDistanceSquared(avoidspots[i].origin, reach->start) > squareddist)
 			{
@@ -728,7 +733,7 @@ void BotAddAvoidSpot(int movestate, const vec3_t origin, float radius, int type)
 		return;
 	} //end if
 
-	if (ms->numavoidspots >= MAX_AVOIDSPOTS)
+	if (!origin || ms->numavoidspots >= MAX_AVOIDSPOTS)
 		return;
 	VectorCopy(origin, ms->avoidspots[ms->numavoidspots].origin);
 	ms->avoidspots[ms->numavoidspots].radius = radius;
@@ -765,18 +770,20 @@ void BotDrawAvoidSpots(int movestate)
 int BotGetReachabilityToGoal(vec3_t origin, int areanum,
 									  int lastgoalareanum, int lastareanum,
 									  int *avoidreach, float *avoidreachtimes, int *avoidreachtries,
-									  bot_goal_t *goal, int travelflags,
+									  bot_goal_t *goal, int travelflags, int moveflags,
 									  bot_avoidspot_t *avoidspots, int numavoidspots, int *flags)
 {
 	int i, t, besttime, bestreachnum, reachnum;
 	aas_reachability_t reach;
 
 	//if not in a valid area
-	if (!areanum) return 0;
+	if (!origin || !goal || !aasworld.initialized || areanum <= 0 || areanum >= aasworld.numareas ||
+		goal->areanum <= 0 || goal->areanum >= aasworld.numareas) return 0;
 	//
 	if (AAS_AreaDoNotEnter(areanum) || AAS_AreaDoNotEnter(goal->areanum))
 	{
 		travelflags |= TFL_DONOTENTER;
+		moveflags |= TFL_DONOTENTER;
 	} //end if
 	//use the routing to find the next area to go to
 	besttime = 0;
@@ -809,7 +816,7 @@ int BotGetReachabilityToGoal(vec3_t origin, int areanum,
 		if (lastgoalareanum == goal->areanum && reach.areanum == lastareanum) continue;
 		//if (AAS_AreaContentsTravelFlags(reach.areanum) & ~travelflags) continue;
 		//if the travel isn't valid
-		if (!BotValidTravel(origin, &reach, travelflags)) continue;
+		if (!BotValidTravel(origin, &reach, moveflags)) continue;
 		//get the travel time
 		t = AAS_AreaTravelTimeToGoalArea(reach.areanum, reach.end, goal->areanum, travelflags);
 		//if the goal area isn't reachable from the reachable area
@@ -871,14 +878,19 @@ int BotMovementViewTarget(int movestate, bot_goal_t *goal, int travelflags, floa
 	ms = BotMoveStateFromHandle(movestate);
 	if (!ms) return qfalse;
 	//if the bot has no goal or no last reachability
-	if (!ms->lastreachnum || !goal) return qfalse;
+	if (!goal || !target || !aasworld.initialized || ms->lastreachnum <= 0 ||
+		ms->lastreachnum >= aasworld.reachabilitysize || goal->areanum < 0 ||
+		goal->areanum >= aasworld.numareas) return qfalse;
 
 	reachnum = ms->lastreachnum;
 	VectorCopy(ms->origin, end);
 	lastareanum = ms->lastareanum;
 	dist = 0;
+	// A cycle of zero-length links cannot advance the distance.
+	int remaining = aasworld.reachabilitysize;
 	while(reachnum && dist < lookahead)
 	{
+		if (--remaining < 0) return qfalse;
 		AAS_ReachabilityFromNum(reachnum, &reach);
 		if (BotAddToTarget(end, reach.start, lookahead, &dist, target)) return qtrue;
 		//never look beyond teleporters
@@ -896,7 +908,7 @@ int BotMovementViewTarget(int movestate, bot_goal_t *goal, int travelflags, floa
 		reachnum = BotGetReachabilityToGoal(reach.end, reach.areanum,
 						ms->lastgoalareanum, lastareanum,
 							ms->avoidreach, ms->avoidreachtimes, ms->avoidreachtries,
-									goal, travelflags, nullptr, 0, nullptr);
+									goal, travelflags, travelflags, nullptr, 0, nullptr);
 		VectorCopy(reach.end, end);
 		lastareanum = reach.areanum;
 		if (lastareanum == goal->areanum)
@@ -938,7 +950,7 @@ int BotPredictVisiblePosition(vec3_t origin, int areanum, bot_goal_t *goal, int 
 	vec3_t end;
 
 	//if the bot has no goal or no last reachability
-	if (!goal) return qfalse;
+	if (!origin || !target || !goal) return qfalse;
 	//if the areanum is not valid
 	if (!areanum) return qfalse;
 	//if the goal areanum is not valid
@@ -954,7 +966,7 @@ int BotPredictVisiblePosition(vec3_t origin, int areanum, bot_goal_t *goal, int 
 		reachnum = BotGetReachabilityToGoal(end, areanum,
 						lastgoalareanum, lastareanum,
 							avoidreach, avoidreachtimes, avoidreachtries,
-									goal, travelflags, nullptr, 0, nullptr);
+									goal, travelflags, travelflags, nullptr, 0, nullptr);
 		if (!reachnum) return qfalse;
 		AAS_ReachabilityFromNum(reachnum, &reach);
 		//
@@ -1183,9 +1195,10 @@ static int BotWalkInDirection(bot_movestate_t *ms, vec3_t dir, float speed, int 
 		//
 		VectorCopy(ms->origin, origin);
 		origin[2] += 0.5;
-		AAS_PredictClientMovement(&move, ms->entitynum, origin, presencetype, qtrue,
+		const int predicted = AAS_PredictClientMovement(&move, ms->entitynum, origin, presencetype, qtrue,
 									velocity, cmdmove, cmdframes, maxframes, 0.1f,
-									stopevent, 0, qfalse);//qtrue);
+									stopevent, 0, qfalse);
+		if (!predicted) return qfalse;
 		//if prediction time wasn't enough to fully predict the movement
 		if (move.frames >= maxframes && (type & MOVE_JUMP))
 		{
@@ -1252,7 +1265,7 @@ int BotMoveInDirection(int movestate, vec3_t dir, float speed, int type)
 	bot_movestate_t *ms;
 
 	ms = BotMoveStateFromHandle(movestate);
-	if (!ms) return qfalse;
+	if (!ms || !dir || !aasworld.initialized) return qfalse;
 	//if swimming
 	if (AAS_Swimming(ms->origin))
 	{
@@ -3035,6 +3048,7 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 	//bsp_trace_t trace;
 	//static int debugline;
 
+	if (!result) return;
 	result->failure = qfalse;
 	result->type = 0;
 	result->blocked = qfalse;
@@ -3044,12 +3058,16 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 
 	//
 	ms = BotMoveStateFromHandle(movestate);
-	if (!ms) return;
+	if (!ms)
+	{
+		result->failure = qtrue;
+		return;
+	}
 	//reset the grapple before testing if the bot has a valid goal
 	//because the bot could lose all its goals when stuck to a wall
 	BotResetGrapple(ms);
 	//
-	if (!goal)
+	if (!goal || !aasworld.initialized || goal->areanum < 0 || goal->areanum >= aasworld.numareas)
 	{
 #ifdef DEBUG
 		botimport.Print(PRT_MESSAGE, "client %d: movetogoal -> no goal\n", ms->client);
@@ -3195,7 +3213,11 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 		{
 			AAS_ReachabilityFromNum(reachnum, &reach);
 			//check if the reachability is still valid
-			if (!(AAS_TravelFlagForType(reach.traveltype) & travelflags))
+			// A route can be disabled or a hazard added between two thinks.
+			int allowed = travelflags;
+			if (AAS_AreaDoNotEnter(ms->areanum) || AAS_AreaDoNotEnter(goal->areanum)) allowed |= TFL_DONOTENTER;
+			if (!BotValidTravel(ms->origin, &reach, allowed) ||
+				(ms->numavoidspots && BotAvoidSpots(ms->origin, &reach, ms->avoidspots, ms->numavoidspots)))
 			{
 				reachnum = 0;
 			} //end if
@@ -3271,7 +3293,7 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 			reachnum = BotGetReachabilityToGoal(ms->origin, ms->areanum,
 								ms->lastgoalareanum, ms->lastareanum,
 											ms->avoidreach, ms->avoidreachtimes, ms->avoidreachtries,
-														goal, travelflags,
+														goal, travelflags, travelflags,
 																ms->avoidspots, ms->numavoidspots, &resultflags);
 			//the area number the reachability starts in
 			ms->reachareanum = ms->areanum;
@@ -3391,10 +3413,12 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 			{
 				//botimport.Print(PRT_MESSAGE, "client %d used a jumppad without knowing, area %d\n", ms->client, areas[i]);
 				foundjumppad = qtrue;
+				// QL restricts only the launch to a pad (0x4a5468). Keep the
+				// ordinary travel mask for the route from the landing area.
 				lastreachnum = BotGetReachabilityToGoal(end, areas[i],
 							ms->lastgoalareanum, ms->lastareanum,
 							ms->avoidreach, ms->avoidreachtimes, ms->avoidreachtries,
-							goal, TFL_JUMPPAD, ms->avoidspots, ms->numavoidspots, nullptr);
+							goal, travelflags, TFL_JUMPPAD, ms->avoidspots, ms->numavoidspots, nullptr);
 				if (lastreachnum)
 				{
 					ms->lastreachnum = lastreachnum;

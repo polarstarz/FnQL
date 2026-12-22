@@ -375,11 +375,15 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 //===========================================================================
 void BotGetWeaponInfo(int weaponstate, int weapon, weaponinfo_t *weaponinfo)
 {
-	bot_weaponstate_t *ws;
-
-	if (!weaponinfo || !BotValidWeaponNumber(weapon)) return;
-	ws = BotWeaponStateFromHandle(weaponstate);
-	if (!ws) return;
+	if (!weaponinfo || !BotWeaponStateFromHandle(weaponstate)) return;
+	// QL qagame 0x1001a01d probes the initial WP_NONE with number = -1.
+	// Leaving the result untouched lets its aim code select the machinegun.
+	if (weapon == 0 && weaponconfig)
+	{
+		if (botDeveloper) botimport.Print(PRT_MESSAGE, "BotGetWeaponInfo: no weapon selected yet\n");
+		return;
+	}
+	if (!BotValidWeaponNumber(weapon)) return;
 	*weaponinfo = weaponconfig->weaponinfo[weapon];
 } //end of the function BotGetWeaponInfo
 //===========================================================================
@@ -401,7 +405,7 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 	if (!weaponconfig) return 0;
 
 	//if the bot has no weapon weight configuration
-	if (!ws->weaponweightconfig) return 0;
+	if (!inventory || !ws->weaponweightconfig || !ws->weaponweightindex) return 0;
 
 	bestweight = 0;
 	bestweapon = 0;
@@ -427,6 +431,8 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 //===========================================================================
 void BotResetWeaponState(int weaponstate)
 {
+	// Retail 0x4a6260 checks the handle and keeps the loaded weights.
+	(void)BotWeaponStateFromHandle(weaponstate);
 } //end of the function BotResetWeaponState
 //========================================================================
 //

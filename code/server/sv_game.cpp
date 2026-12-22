@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../botlib/botlib.h"
 #include "../botlib/be_aas.h"
+#include "../botlib/be_ai_goal.h"
 #include "../qcommon/fnql_module.h"
 #define JSON_IMPLEMENTATION
 #include "../qcommon/json.h"
@@ -606,6 +607,12 @@ static void SV_GameAASEntityInfo( int entnum, intptr_t infoArg, void *info ) {
 }
 
 
+// The retail goal tail is independent of the extended entity contract.
+// Never access it in a Quake III-sized goal supplied by another module.
+static bool SV_GameUsesRetailQLGoals() {
+	return gvm && gvm->dllExports && Q_stricmp( gvm->providerName, FNQL_MODULE_PRODUCT );
+}
+
 /*
 ====================
 SV_GameSystemCalls
@@ -1087,7 +1094,11 @@ static intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		botlib_export->ai.BotRemoveFromAvoidGoals( args[1], args[2] );
 		return 0;
 	case BOTLIB_AI_PUSH_GOAL:
-		botlib_export->ai.BotPushGoal( args[1], VMA(2) );
+		if ( SV_GameUsesRetailQLGoals() ) {
+			BotPushQLGoal( args[1], VMA(2) );
+		} else {
+			botlib_export->ai.BotPushGoal( args[1], VMA(2) );
+		}
 		return 0;
 	case BOTLIB_AI_POP_GOAL:
 		botlib_export->ai.BotPopGoal( args[1] );
@@ -1106,8 +1117,10 @@ static intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		botlib_export->ai.BotGoalName( args[1], VMA(2), args[3] );
 		return 0;
 	case BOTLIB_AI_GET_TOP_GOAL:
+		if ( SV_GameUsesRetailQLGoals() ) return BotGetQLGoal( args[1], 0, VMA(2) );
 		return botlib_export->ai.BotGetTopGoal( args[1], VMA(2) );
 	case BOTLIB_AI_GET_SECOND_GOAL:
+		if ( SV_GameUsesRetailQLGoals() ) return BotGetQLGoal( args[1], 1, VMA(2) );
 		return botlib_export->ai.BotGetSecondGoal( args[1], VMA(2) );
 	case BOTLIB_AI_CHOOSE_LTG_ITEM:
 		return botlib_export->ai.BotChooseLTGItem( args[1], VMA(2), VMA(3), args[4] );
@@ -1116,9 +1129,22 @@ static intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	case BOTLIB_AI_TOUCHING_GOAL:
 		return botlib_export->ai.BotTouchingGoal( VMA(1), VMA(2) );
 	case BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE:
+		// Quake Live 0x49f587 skips the stale-entity check on priority goals.
+		if ( SV_GameUsesRetailQLGoals() ) {
+			const bot_qlgoal_t *goal = VMA(4);
+			if ( !goal || goal->extra.priority ) return qfalse;
+		}
 		return botlib_export->ai.BotItemGoalInVisButNotVisible( args[1], VMA(2), VMA(3), VMA(4) );
-	case BOTLIB_AI_GET_LEVEL_ITEM_GOAL:
-		return botlib_export->ai.BotGetLevelItemGoal( args[1], VMA(2), VMA(3) );
+	case BOTLIB_AI_GET_LEVEL_ITEM_GOAL: {
+		bot_goal_t *goal = VMA(3);
+		if ( !goal ) return -1;
+		const int result = botlib_export->ai.BotGetLevelItemGoal( args[1], VMA(2), goal );
+		if ( result > 0 && SV_GameUsesRetailQLGoals() ) {
+			bot_qlgoal_t *retail = VMA(3);
+			retail->extra = {};
+		}
+		return result;
+	}
 	case BOTLIB_AI_GET_NEXT_CAMP_SPOT_GOAL:
 		return botlib_export->ai.BotGetNextCampSpotGoal( args[1], VMA(2) );
 	case BOTLIB_AI_GET_MAP_LOCATION_GOAL:

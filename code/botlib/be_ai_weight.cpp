@@ -45,7 +45,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_ai_weight.h"
 
 static constexpr int MAX_INVENTORYVALUE = 999999;
-#define EVALUATERECURSIVELY
 
 static constexpr int MAX_WEIGHT_FILES = 128;
 static weightconfig_t	*weightFileList[MAX_WEIGHT_FILES];
@@ -118,10 +117,13 @@ static int ReadFuzzyWeight(source_t *source, fuzzyseperator_t *fs)
 //===========================================================================
 static void FreeFuzzySeperators_r(fuzzyseperator_t *fs)
 {
-	if (!fs) return;
-	if (fs->child) FreeFuzzySeperators_r(fs->child);
-	if (fs->next) FreeFuzzySeperators_r(fs->next);
-	FreeMemory(fs);
+	while (fs)
+	{
+		auto *next = fs->next;
+		FreeFuzzySeperators_r(fs->child);
+		FreeMemory(fs);
+		fs = next;
+	}
 } //end of the function FreeFuzzySeperators
 //===========================================================================
 //
@@ -157,8 +159,14 @@ void FreeWeightConfig(weightconfig_t *config)
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
+static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source, int depth = 0)
 {
+	// Siblings are iterative. Bound the stack used by nested script switches.
+	if (depth >= 128)
+	{
+		SourceError(source, "too many nested weight switches");
+		return nullptr;
+	}
 	int newindent, index, def, founddefault;
 	token_t token;
 	fuzzyseperator_t *fs, *lastfs, *firstfs;
@@ -206,7 +214,13 @@ static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 					FreeFuzzySeperators_r(firstfs);
 					return nullptr;
 				} //end if
-				fs->value = token.intvalue;
+				if (token.intvalue > INT_MAX)
+				{
+					SourceError(source, "weight threshold out of range");
+					FreeFuzzySeperators_r(firstfs);
+					return nullptr;
+				}
+				fs->value = static_cast<int>(token.intvalue);
 			} //end else
 			if (!PC_ExpectTokenString(source, ":") || !PC_ExpectAnyToken(source, &token))
 			{
@@ -233,7 +247,7 @@ static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 			} //end if
 			else if (!strcmp(token.string, "switch"))
 			{
-				fs->child = ReadFuzzySeperators_r(source);
+				fs->child = ReadFuzzySeperators_r(source, depth + 1);
 				if (!fs->child)
 				{
 					FreeFuzzySeperators_r(firstfs);
@@ -580,142 +594,52 @@ int FindFuzzyWeight(const weightconfig_t *wc, const char *name)
 	} //end if
 	return -1;
 } //end of the function FindFuzzyWeight
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-static float FuzzyWeight_r(int *inventory, fuzzyseperator_t *fs)
+// Quake Live 0x4a7221 and 0x4a7353 divide integers in the interval
+// [case, next case). The quotient is zero, so the upper branch wins.
+// Randomized item weights still evaluate the lower branch first, and the
+// upper branch's nested switch uses deterministic scoring (0x4a730f).
+static float EvaluateWeight(const int *inventory, const fuzzyseperator_t *node, bool varied)
 {
-	float scale, w1, w2;
-
-	if (inventory[fs->index] < fs->value)
+	while (node)
 	{
-		if (fs->child) return FuzzyWeight_r(inventory, fs->child);
-		else return fs->weight;
-	} //end if
-	else if (fs->next)
-	{
-		if (inventory[fs->index] < fs->next->value)
+		const int value = inventory[node->index];
+		const auto *next = node->next;
+		if (value >= node->value)
 		{
-			//first weight
-			if (fs->child) w1 = FuzzyWeight_r(inventory, fs->child);
-			else w1 = fs->weight;
-			//second weight
-			if (fs->next->child) w2 = FuzzyWeight_r(inventory, fs->next->child);
-			else w2 = fs->next->weight;
-			//the scale factor
-			if(fs->next->value == MAX_INVENTORYVALUE) // is fs->next the default case?
-        		return w2;      // can't interpolate, return default weight
-			else
-				scale = (float) (inventory[fs->index] - fs->value) / (fs->next->value - fs->value);
-			//scale between the two weights
-			return (1 - scale) * w1 + scale * w2;
-		} //end if
-		return FuzzyWeight_r(inventory, fs->next);
-	} //end else if
-	return fs->weight;
-} //end of the function FuzzyWeight_r
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-static float FuzzyWeightUndecided_r(int *inventory, fuzzyseperator_t *fs)
+			if (!next) return node->weight;
+			if (value >= next->value)
+			{
+				node = next;
+				continue;
+			}
+		}
+		const float lower = node->child ? EvaluateWeight(inventory, node->child, varied)
+			: varied ? node->minweight + random() * (node->maxweight - node->minweight) : node->weight;
+		if (value < node->value) return lower;
+
+		const float upper = next->child ? EvaluateWeight(inventory, next->child, false)
+			: varied ? next->minweight + random() * (next->maxweight - next->minweight) : next->weight;
+		return upper;
+	}
+	return 0;
+}
+
+static float WeightForInventory(const int *inventory, const weightconfig_t *config, int index, bool varied)
 {
-	float scale, w1, w2;
+	if (!inventory || !config || index < 0 || index >= config->numweights) return 0;
+	return EvaluateWeight(inventory, config->weights[index].firstseperator, varied);
+}
 
-	if (inventory[fs->index] < fs->value)
-	{
-		if (fs->child) return FuzzyWeightUndecided_r(inventory, fs->child);
-		else return fs->minweight + random() * (fs->maxweight - fs->minweight);
-	} //end if
-	else if (fs->next)
-	{
-		if (inventory[fs->index] < fs->next->value)
-		{
-			//first weight
-			if (fs->child) w1 = FuzzyWeightUndecided_r(inventory, fs->child);
-			else w1 = fs->minweight + random() * (fs->maxweight - fs->minweight);
-			//second weight
-			if (fs->next->child) w2 = FuzzyWeight_r(inventory, fs->next->child);
-			else w2 = fs->next->minweight + random() * (fs->next->maxweight - fs->next->minweight);
-			//the scale factor
-			if(fs->next->value == MAX_INVENTORYVALUE) // is fs->next the default case?
-        		return w2;      // can't interpolate, return default weight
-			else
-				scale = (float) (inventory[fs->index] - fs->value) / (fs->next->value - fs->value);
-			//scale between the two weights
-			return (1 - scale) * w1 + scale * w2;
-		} //end if
-		return FuzzyWeightUndecided_r(inventory, fs->next);
-	} //end else if
-	return fs->weight;
-} //end of the function FuzzyWeightUndecided_r
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
 float FuzzyWeight(int *inventory, weightconfig_t *wc, int weightnum)
 {
-#ifdef EVALUATERECURSIVELY
-	return FuzzyWeight_r(inventory, wc->weights[weightnum].firstseperator);
-#else
-	fuzzyseperator_t *s;
+	return WeightForInventory(inventory, wc, weightnum, false);
+}
 
-	s = wc->weights[weightnum].firstseperator;
-	if (!s) return 0;
-	while(1)
-	{
-		if (inventory[s->index] < s->value)
-		{
-			if (s->child) s = s->child;
-			else return s->weight;
-		} //end if
-		else
-		{
-			if (s->next) s = s->next;
-			else return s->weight;
-		} //end else
-	} //end if
-	return 0;
-#endif
-} //end of the function FuzzyWeight
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
 float FuzzyWeightUndecided(int *inventory, weightconfig_t *wc, int weightnum)
 {
-#ifdef EVALUATERECURSIVELY
-	return FuzzyWeightUndecided_r(inventory, wc->weights[weightnum].firstseperator);
-#else
-	fuzzyseperator_t *s;
-
-	s = wc->weights[weightnum].firstseperator;
-	if (!s) return 0;
-	while(1)
-	{
-		if (inventory[s->index] < s->value)
-		{
-			if (s->child) s = s->child;
-			else return s->minweight + random() * (s->maxweight - s->minweight);
-		} //end if
-		else
-		{
-			if (s->next) s = s->next;
-			else return s->minweight + random() * (s->maxweight - s->minweight);
-		} //end else
-	} //end if
-	return 0;
-#endif
-} //end of the function FuzzyWeightUndecided
+	return WeightForInventory(inventory, wc, weightnum, true);
+}
+//end of the function FuzzyWeightUndecided
 //===========================================================================
 //
 // Parameter:				-

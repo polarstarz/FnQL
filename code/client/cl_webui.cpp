@@ -25,6 +25,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../server/server.h"
 #include "awesomium_backend_win32.hpp"
 #include "webui_backend.hpp"
+#ifdef FNQL_LINUX_CEF
+namespace fnql::webui {
+void InstallLinuxCefBackend(BackendHost& host) noexcept;
+}
+#endif
 #include "webui_native_request.hpp"
 #include "webui_request_schedule.hpp"
 #include "../platform/fnql_steam.h"
@@ -757,6 +762,11 @@ static qboolean CL_WebUI_RuntimeRequested( void ) {
 }
 
 static qboolean CL_WebUI_RuntimeAvailable( void ) {
+#ifdef FNQL_LINUX_CEF
+	if ( !CL_WebPak_Available() ) {
+		return qfalse;
+	}
+#endif
 	if ( !fnql::webui::ClientBackendHost().IsAvailable() ) {
 		return qfalse;
 	}
@@ -1003,7 +1013,11 @@ static void CL_WebUI_ReportUnavailable( const char *owner ) {
 	}
 
 	cl_webui.reportedUnavailable = qtrue;
+#ifdef FNQL_LINUX_CEF
+	Com_Printf( "WebUI: CEF or the retail web.pak is unavailable. Using native UI.\n" );
+#else
 	Com_Printf( "WebUI: Awesomium host is scaffolded but no runtime backend is available; using native UI.\n" );
+#endif
 	Com_DPrintf( "%s ignored: Awesomium/WebUI runtime backend is unavailable.\n", owner );
 }
 
@@ -1054,8 +1068,13 @@ void CL_RefreshOnlineServicesBridgeState( void ) {
 	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumPending", pendingSurface ? "1" : "0" );
 	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumProvider", available ? CL_WebUI_BackendProviderLabel() : "Unavailable" );
 	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumPolicy", CL_WebUI_BackendPolicyLabel() );
+#ifdef FNQL_LINUX_CEF
+	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumParityScope", "Linux AMD64 offscreen CEF" );
+	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumParityReason", "experimental retail web.pak host" );
+#else
 	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumParityScope", "retail Windows Awesomium/WebUI" );
 	CL_WebUI_SetCvarIfChanged( "ui_browserAwesomiumParityReason", "backend scaffold only; external Awesomium SDK/runtime is not bundled" );
+#endif
 	if ( CL_WebUI_SetCvarIfChanged( "ui_onlineServicesMode", CL_WebHost_OnlineServicesModeLabel() ) ) {
 		configSnapshotChanged = qtrue;
 	}
@@ -2008,8 +2027,12 @@ void CL_WebHost_Init( void ) {
 	cl_webui.appActive = qtrue;
 	cl_steamPendingP2PRemote = 0;
 	cl_steamAcceptedP2PServer = 0;
+#ifdef FNQL_LINUX_CEF
+	fnql::webui::InstallLinuxCefBackend( fnql::webui::ClientBackendHost() );
+#else
 	fnql::webui::InstallRetailAwesomiumBackend(
 		fnql::webui::ClientBackendHost() );
+#endif
 	FNQL_Steam_SetEventSink( CL_Steam_OnProviderEvent, NULL );
 	CL_WebUI_RegisterCvars();
 	CL_RefreshOnlineServicesBridgeState();
@@ -8139,8 +8162,16 @@ static bool CL_WebUI_BackendRequestResource( void *, std::string_view virtualPat
 
 	Com_Memcpy( path, virtualPath.data(), virtualPath.size() );
 	path[virtualPath.size()] = '\0';
+#ifdef FNQL_LINUX_CEF
+	// Only the mounted WebUI packs may supply executable document resources.
+	// Never resolve loose files from the game, server downloads or Workshop.
+	if ( !CL_WebUI_RequestSteamAvatarPng( path, &buffer, &length )
+		&& ( !fnql::webui::IsTrustedNavigationUrl( virtualPath )
+			|| !CL_WebPak_Fetch( path, &buffer, &length ) ) ) {
+#else
 	if ( !CL_WebUI_RequestSteamAvatarPng( path, &buffer, &length )
 		&& !CL_LauncherRequestData( path, &buffer, &length ) ) {
+#endif
 		return false;
 	}
 	if ( !buffer || length <= 0 || length > CL_WEB_MAX_RESOURCE_BYTES ) {

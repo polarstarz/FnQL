@@ -1,3 +1,8 @@
+option('cef-root',
+  type: 'string',
+  value: '',
+  description: 'Absolute path to an external Linux AMD64 CEF SDK and its built C++ wrapper')
+
 option('build-client',
   type: 'boolean',
   value: true,

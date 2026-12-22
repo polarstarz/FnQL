@@ -89,16 +89,19 @@ rules](GAME_MODULES.md).
   the saved settings. The cause remains unknown.
 * The i686 and AMD64 format tests identified 1,024 resources in the
   installed version 4 WebUI data pack. Browser interface, request timing
-  and resource queue tests passed. CEF integration remains open.
+  and resource queue tests passed.
 * Under Xvfb, the native AMD64 FnQL client rendered through llvmpipe and
   loaded FnQL-game's UI, cgame and qagame. On Campgrounds the local pure
   server accepted the actual AMD64 cgame package. A clean home reported
-  `cl_webuiEnable 1`. The live browser was unavailable, so the native UI
-  remained in use. An existing saved zero still takes precedence. The
-  audio check used OpenAL's null driver. The log also reported a missing
-  blood-screen texture and music file.
-* No signed-in Linux desktop Steam session was available. When the same
-  native client tried to join an unmodified AMD64 QLDS server, QLDS
+  `cl_webuiEnable 1`. The default build used the native UI. An existing
+  saved zero still takes precedence. We used OpenAL's null driver. The
+  log also reported a missing blood-screen texture and music file.
+* The [AMD64 CEF build](WEBUI_BACKEND.md#linux-amd64-offscreen-cef)
+  rendered the retail main menu. The staged client reloaded the page,
+  restarted GLx, played a local pure Campgrounds FFA match and returned
+  to the browser. No signed-in Steam avatar was available.
+* No signed-in Linux desktop Steam session was available. When the
+  default AMD64 client tried to join an unmodified QLDS server, QLDS
   returned `No Steam auth token.` The attempt ended before package
   verification, leaving native package acceptance untested.
 * See the [extension host](SERVER_EXTENSIONS.md) for the initial native

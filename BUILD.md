@@ -26,10 +26,10 @@ CMake and the direct Visual Studio projects remain Win32-only.
 
 On Windows, use the **Win32/x86 client for retail Quake Live runtime tests**.
 Retail `bin.pk3` ships `qagamex86.dll`, `cgamex86.dll`, and `uix86.dll`; an x64
-process cannot load those x86 modules, and Awesomium and FnQL's Steam provider
-are 32-bit too. An x86_64 build therefore runs FnQL-game's modules (its
-default `auto` providers find them), reports Steam as unavailable, and leaves the
-WebUI off. Its binaries carry FnQ3's suffixes (`fnql.x64.exe`,
+process cannot load those x86 modules. The Windows Awesomium runtime and
+Steam provider are 32-bit too. Windows x64 uses FnQL-game's modules and the
+native UI. Linux AMD64 has an [optional CEF build](#experimental-linux-amd64-webui).
+The 64-bit binaries carry FnQ3's suffixes (`fnql.x64.exe`,
 `fnql.ded.x64.exe`, `fnql_glx_x86_64.dll`; Linux Meson `fnql.x86_64`, Linux
 Make `fnql.x64`, `fnql_glx_x86_64.so`), so they can share a folder with the x86
 build.
@@ -308,6 +308,39 @@ The release packager accepts a `linux-x86` artifact directory, restores
 canonical executable modes after CI artifact transfer, writes a deterministic
 `.tar.gz`, and reopens it to verify the client, dedicated server, all three
 renderer modules, package sidecars, ELF i386 identity, and safe archive paths.
+
+#### Experimental Linux AMD64 WebUI
+
+This Meson option runs the installed Quake Live `web.pak` in offscreen
+CEF. The regular build still uses the native UI. You need the legitimate
+desktop install, matching FnQL-game modules and the [official Linux64
+minimal CEF SDK](https://cef-builds.spotifycdn.com/). We tested CEF
+`156.0.35+gee5e2fa+chromium-156.0.8078.149` on Ubuntu 24.04. Use a fresh
+SDK directory outside the repository and set `CEF` to its absolute path.
+These commands build the SDK wrapper and put Chromium's runtime resources
+beside `libcef.so`, where its early startup code expects them.
+
+```sh
+cmake -S "$CEF" -B "$CEF/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_SANDBOX=ON
+cmake --build "$CEF/build" --target libcef_dll_wrapper --parallel
+for name in icudtl.dat resources.pak chrome_100_percent.pak chrome_200_percent.pak locales
+do
+  ln -s "../Resources/$name" "$CEF/Release/$name"
+done
+meson setup .tmp/cef-client -Dcef-root="$CEF" -Dbuild-server=false --buildtype=release
+meson compile -C .tmp/cef-client
+dbus-run-session -- xvfb-run -a meson test -C .tmp/cef-client fnql_cef_linux --print-errorlogs
+```
+
+Run as a regular user with Chromium sandbox support. The test exercises a
+local fixture. For the retail menu, keep `fnql-cef` and `fnql-web.pak` next
+to `fnql.x86_64` and retain the external SDK runtime. The executable links
+to `libcef.so` at startup. An installed copy needs that library on the
+loader path. A missing library prevents startup. No CEF runtime is bundled
+in a release. See the [browser checks](docs/fnql/WEBUI_BACKEND.md#linux-amd64-offscreen-cef)
+for the tested behavior and remaining limitations.
+
+#### Linux dedicated server checks
 
 For a local QLDS server with an authorized Linux Steam provider, see
 [Linux dedicated server checks](docs/fnql/LINUX_SERVER.md). The live probe

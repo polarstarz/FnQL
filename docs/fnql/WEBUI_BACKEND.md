@@ -3,14 +3,48 @@
 FnQL presents the retail Quake Live WebUI on Windows x86 by adapting the
 Awesomium runtime from the user's legitimate retail installation. FnQL does
 not bundle Awesomium, copy its runtime into packages, import proprietary SDK
-headers, or reproduce C++ object layouts. Other platforms and x64 builds keep
-the deterministic native-UI fallback.
+headers, or reproduce C++ object layouts. Linux AMD64 can use offscreen
+CEF. Builds without a browser adapter keep the native UI.
 
 The Windows x86 default is enabled because retail QL ships only 32-bit game
 modules and Awesomium. `cl_webuiEnable 0` remains an explicit opt-out. Runtime
 discovery is rooted in the configured QL base/home and executable paths and
 fails closed if `awesomium.dll`, `awesomium_process.exe`, `web.pak`, or a
 required generated C export is unavailable.
+
+## Linux AMD64 offscreen CEF
+
+The [experimental build](../../BUILD.md#experimental-linux-amd64-webui)
+uses the same engine bridge as the Windows client. The `fnql-cef` helper
+runs the renderer without loading the game or Steam. It seeds the main
+document's JavaScript context with the engine snapshot before page scripts
+run. The engine accepts integer and string results from that frame over
+CEF process messages. A request times out after 100 ms. A late result
+cannot satisfy the next request.
+
+Navigation stays on `asset://ql/`. Document requests read the mounted
+settings overlay and retail pack. A missing resource returns 404 without
+searching loose files. Avatar and native queue notifications use their
+existing dedicated paths. The browser blocks popups, file dialogs and
+external document requests. Only the engine thread calls the resource
+provider. The software surface converts premultiplied BGRA to RGBA and
+discards paints that arrive at an old size after a resize.
+
+On 22 December 2026 the Ubuntu 24.04 WSL2 test ran under Xvfb with
+llvmpipe and a null audio driver. The [local fixture](../../tests/cef_linux_tests.cpp)
+verified early script execution, navigation rejection, bounded string
+results, queue notification, mouse clicks, keyboard input, pixel channels,
+row padding, resizing, reload and a second browser startup. The separate
+retail run loaded `asset://ql/index.html#/` from the installed data and
+FnQL overlay. The page reported `qz_instance`, 93 maps and the settings
+script. The 1920×1080 main menu survived a reload and a GLx restart.
+After a pure Campgrounds FFA match, disconnect restored the document.
+
+This was a signed-out run. The Steam avatar was missing. Signed-in
+friends, lobbies, Workshop and service callbacks still need a Linux
+desktop test. Further checks include long-running input and frame timing,
+renderer crashes, live avatar updates and more graphics drivers.
+The AMD64 test provides no browser evidence for Linux i686 or ARM64.
 
 ## Verified retail runtime observations
 

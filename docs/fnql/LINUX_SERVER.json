@@ -48,6 +48,18 @@
       ]
     }
   ],
+  "amd64_cef_client": {
+    "version": "156.0.35+gee5e2fa+chromium-156.0.8078.149",
+    "client_sha256": "13b9f245c9874df172ede10bdfb7d5255c8e7f5ad6203d68bcbb79b86ca3ae9d",
+    "helper_sha256": "1f7542335a5bdcc4909e6b4cc53701cffe7af2d155ef912de25246f5ea7c2e21",
+    "libcef_sha256": "defcb86668ed5664b8eee40f3379b2ea7cdca3bb97f6e4f2836941756c7a6e20",
+    "overlay_sha256": "aa0e908e1c09b05a0e2264f4f1c5a41b571a042a6c46d0db4830282bde0b01e4",
+    "browser_tests_passed": 5,
+    "retail_menu": "asset://ql/index.html#/",
+    "reload_and_glx_restart": true,
+    "campgrounds_ffa_pure_and_disconnect": true,
+    "linux_desktop_steam_signed_in": false
+  },
   "live_ticket_verified": false,
   "public_listing_tested": false,
   "arm64_hardware_tested": false,

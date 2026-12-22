@@ -915,6 +915,42 @@ endif
 
 client_c_args = engine_c_args
 client_cpp_args = engine_cpp_args
+cef_root = get_option('cef-root')
+if cef_root != ''
+  if not (linux and build_client and cpu_family == 'x86_64')
+    error('The optional CEF client requires Linux AMD64')
+  endif
+  cef_fs = import('fs')
+  if not cef_fs.is_absolute(cef_root) or not cef_fs.is_file(cef_root / 'Resources/icudtl.dat')
+    error('cef-root must be an absolute path to the external CEF SDK')
+  endif
+  cef_deps = [
+    cpp.find_library('cef_dll_wrapper', dirs: [cef_root / 'build/libcef_dll_wrapper'], static: true),
+    cpp.find_library('cef', dirs: [cef_root / 'Release'], static: false),
+    thread_dep,
+  ]
+  foreach cef_file : ['icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'locales/en-US.pak',
+                      'chrome_100_percent.pak', 'chrome_200_percent.pak']
+    if not cef_fs.is_file(cef_root / 'Release' / cef_file)
+      error('Missing external CEF runtime file in Release: ' + cef_file + '. See BUILD.md.')
+    endif
+  endforeach
+  cef_flags = ['-DCEF_USE_SANDBOX']
+  cef_includes = include_directories(cef_root, is_system: true)
+  cef_helper = executable('fnql-cef', 'code/client/cef_linux_subprocess.cpp',
+    include_directories: cef_includes, dependencies: cef_deps, cpp_args: cef_flags,
+    install: true, install_dir: '.',
+    override_options: ['cpp_std=c++20'])
+  cef_backend = static_library('fnql_cef_backend', 'code/client/cef_linux_backend.cpp',
+    include_directories: cef_includes, dependencies: cef_deps, cpp_args: cef_flags,
+    override_options: ['cpp_std=c++20'])
+  cef_client_dep = declare_dependency(link_with: cef_backend, dependencies: cef_deps,
+    link_args: ['-ldl'])
+  cef_tests = executable('fnql_cef_linux_tests', 'tests/cef_linux_tests.cpp',
+    dependencies: cef_client_dep, include_directories: include_directories('code/client'))
+  test('fnql_cef_linux', cef_tests, depends: cef_helper, timeout: 40, is_parallel: false)
+  client_cpp_args += ['-DFNQL_LINUX_CEF']
+endif
 if linux and build_client and not use_sdl
   client_cpp_args += ['-DUSE_JOYSTICK']
 endif
@@ -927,8 +963,9 @@ runtime_build_targets = renderer_targets
 if build_client
   client_exe = executable(client_binary_name,
     q3_platform_src + q3_ui_src + qcommon_src + server_src + client_src + platform_asm_src + client_asm_src,
+    link_depends: cef_root != '' ? [cef_helper] : [],
     include_directories: include_dirs,
-    dependencies: client_deps,
+    dependencies: client_deps + (cef_root != '' ? [cef_client_dep] : []),
     objects: botlib_objects + static_renderer_objects,
     c_args: client_c_args,
     cpp_args: client_cpp_args,

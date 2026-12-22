@@ -915,7 +915,17 @@ qboolean CL_WebPak_Fetch( const char *virtualPath, void **outBuffer, int *outLen
 		return qfalse;
 	}
 
+#ifdef FNQL_LINUX_CEF
+	// The browser and settings injection share the mounted-pack boundary.
+	// A miss must not expose an arbitrary loose file to the document.
+	if ( outBuffer && ( CL_WebDataPak_Fetch( &cl_fnqlWebDataPak, normalized, outBuffer, outLength )
+		|| CL_WebDataPak_Fetch( &cl_webDataPak, normalized, outBuffer, outLength ) ) ) {
+		return qtrue;
+	}
+	return qfalse;
+#else
 	return CL_WebPak_ReadInternal( normalized, outBuffer, outLength );
+#endif
 }
 
 int CL_WebPak_GetFileList( const char *path, const char *extension, char *listbuf, int bufsize ) {

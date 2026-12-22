@@ -7,6 +7,8 @@ behavior in FnQL. It covers the engine-facing portions of the native game API,
 WebUI/browser host, network protocol, demos, BSP version 47 and advertisements,
 ZMQ, Steamworks, and related Quake Live-only host features, and the plan for
 FnQL's dedicated server to replace QLDS, minqlx and their tooling (section 8).
+[Native Linux support](#9-native-linux-support) ties that work to the client,
+Steam, WebUI and release requirements.
 
 Retail Quake Live under a legitimate Steam installation is the compatibility
 target. QLSRP is a high-value evidence corpus, but it is not the implementation
@@ -445,6 +447,42 @@ are untouched.
 Section 3's open seek and timedemo stress gates move to V1.
 
 Promotion gate: the plan's exit criteria and its compatibility guards.
+
+### 9. Native Linux support
+
+Start with a Linux server that an unmodified retail client can find, join
+and play on. Investigate the reverse connection early. A native client
+joining a retail pure server faces a separate module check even after Steam
+has authenticated the player.
+
+Use Ubuntu 24.04 as the first validation host. Keep the i686 release working
+while testing AMD64 (`x86_64`) and ARM64 (`aarch64`) independently. FnQL builds
+the AMD64 client and server. ARM64 currently covers the dedicated server with
+FnQL-game under QEMU. It still needs hardware testing.
+
+Use the same IDs in fnTech3's active `ql` roadmap, but verify each engine
+with its own binaries. The [server plan](DEDICATED_SERVER_REPLACEMENT.md)
+defines the D milestones. The [module contract](GAME_MODULES.md) explains
+which packages a pure server accepts.
+
+| ID | Work and acceptance criteria |
+| --- | --- |
+| QLINUX-01 | **In progress.** Inventory the Linux QLDS depot and compare it with the desktop install (D0). [The first measurements](QLDS_EVIDENCE.md) cover ELF identities, package hashes, imports and provider build gaps. Finish the startup, service and operator evidence in D0. |
+| QLINUX-02 | **Steam on AMD64 and i686 (D3).** Resolve the private provider's Linux ABI and filename differences. Verify each target's API and Steam client library paths, explicit overrides, callback layouts, server login, ticket rejection, stats and graceful fallback. Keep distribution binary-only and check the ELF target. |
+| QLINUX-03 | **Retail clients on Linux hosts (D3–D4).** Demonstrate Steam listing, direct connect, real ticket admission, pure play, unattended Workshop, map changes, reconnects and clean shutdown on each host. Compare A2S, ZMQ, Steam rules and stats against QLDS. Test retail qagame and FnQL-game separately. |
+| QLINUX-04 | **ARM64 hosting.** Run bot matches and accept remote protocol-91 clients on real ARM64 hardware. Verify a legitimate native Steam GameServer runtime independently. Check target-specific module staging and archive contents before considering a release. |
+| QLINUX-05 | **Native extensions (D1, D2, D5).** Start the versioned, optional host alongside D0. Test engine events and admin commands with both providers. Expose game-owned events through FnQL-game. Preserve timing and wire behavior with extensions unloaded. |
+| QLINUX-06 | **minqlx compatibility (D6).** After the API and licensing review, test the optional Python bridge with unmodified operator plugins, permissions, storage, reload and failure isolation. Document unsupported calls per provider and qualify ARM64 separately. |
+| QLINUX-07 | **Linux WebUI.** Prove an Awesomium-compatible route for the user's `web.pak`. A different backend such as offscreen CEF needs a project decision first. Test the real menus, resource URLs, synchronous `qz_instance` calls, input, resizing and renderer restarts. Keep Win32 Awesomium working. |
+| QLINUX-08 | **AMD64 client.** Verify a signed-in Linux user's identity, tickets, callbacks, browser, lobbies, friends, Workshop and stats alongside the WebUI. Exercise local and network play, demos, audio, input and renderer recovery. Record an actual play session for each server type. |
+| QLINUX-09 | **ARM64 client feasibility.** Keep the client disabled until Project Plan step 7 permits a separate client target. Require native graphics, input, audio, module hosting, Steam and WebUI evidence on ARM64 before claiming parity. |
+| QLINUX-10 | **Linux clients on retail servers.** First test whether an unchanged pure server can accept an honestly reported native package. Retail expects the pak holding `cgamex86.dll`. Separately teach FnQL hosts to advertise accepted client packages across architectures and test refusal of unlisted packages. Only a successful unmodified retail session satisfies the retail gate. |
+
+Keep Steam and WebUI at their normal defaults. Use isolated headless runs
+and capture failures as well as successes. A compatibility runtime for
+Windows modules would be a separate result. Never report the retail pak for
+a different client game. Keep x86_64 packages withheld and ARM64 unpublished
+until the applicable requirements in [AGENTS.md](../../AGENTS.md) are met.
 
 ## Non-regression matrix
 

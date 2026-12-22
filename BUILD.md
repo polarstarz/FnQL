@@ -34,9 +34,11 @@ WebUI off. Its binaries carry FnQ3's suffixes (`fnql.x64.exe`,
 Make `fnql.x64`, `fnql_glx_x86_64.so`), so they can share a folder with the x86
 build.
 
-Official release support is the Windows Win32/x86 retail client, the Linux
-i686 dedicated server, and the Windows and Linux x86_64 builds with the
-bundled FnQL-game modules. macOS is disabled and unsupported.
+Official releases cover the Windows x86 retail client and Linux i686 dedicated
+server. CI builds and tests Windows and Linux x86_64 with FnQL-game, but
+release packages for those targets remain withheld. The
+[Linux roadmap](docs/fnql/QL_COMPATIBILITY_ROADMAP.md#9-native-linux-support)
+tracks the remaining server and client work. macOS is disabled and unsupported.
 
 All maintained build graphs generate `fnql-web.pak` beside the client. Keep
 that sidecar with the executable when copying a build manually. It contains
@@ -171,6 +173,9 @@ Build with `make ARCH=x86`, then either copy the resulting binaries from the `bu
 ---
 
 ### linux
+
+To check the Linux binaries in a desktop or dedicated-server installation
+without starting either one, see the [QLDS inventory](docs/fnql/QLDS_EVIDENCE.md).
 
 Linux has two distinct compatibility surfaces:
 

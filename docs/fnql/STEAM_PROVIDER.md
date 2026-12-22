@@ -404,6 +404,10 @@ runtime/provider and their own live validation. No local subscription IDs,
 install folders, account data, or retail assets are recorded in this document
 or repository.
 
+The [Linux QLDS inventory](QLDS_EVIDENCE.md) identifies the i686 and AMD64
+library paths, the provider build results and the remaining ABI checks.
+Linux GameServer login and client ticket validation are still open.
+
 ## Implemented service surface
 
 The versioned capability matrix has 25 independently gated entries. Provider

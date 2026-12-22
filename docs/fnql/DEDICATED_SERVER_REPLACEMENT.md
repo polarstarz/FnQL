@@ -117,12 +117,12 @@ corrects it.
 
 | Capability | Status of the claim |
 | --- | --- |
-| Free Steam app 349090, installed anonymously with SteamCMD | Reported (hosting guides) |
-| Linux `qzeroded.x86` and `qzeroded.x64`, started by `run_server_x86.sh` / `run_server_x64.sh` | Reported (minqlx README, Pterodactyl egg) |
+| Free Steam app 349090, installed anonymously with SteamCMD | Observed twice on Ubuntu 24.04, [build 1168250](QLDS_EVIDENCE.md) |
+| Linux `qzeroded.x86` and `qzeroded.x64`, started by `run_server_x86.sh` / `run_server_x64.sh` | Both ELF files and launcher paths observed. Startup remains open. |
 | A Windows `qzeroded` build | Unknown |
 | Steam GameServer: anonymous logon, ticket auth, VAC, Steam listing, rules and player list | Observed in `quakelive_steam.exe`, which carries the same server code; not yet in `qzeroded` |
-| `server.cfg`, `access.txt`, `mappool.txt`, `workshop.txt` and factory files in `baseq3/` | Reported (QLSM's editor list). `access.txt` belongs to qagame (`g_accessFile`; FnQL-game `g_access.c`). Who owns `workshop.txt` is unknown |
-| Unattended Workshop downloads for the items in `workshop.txt` | Reported |
+| `server.cfg`, `access.txt`, `mappool.txt`, `workshop.txt` in `baseq3/` | All four loose files observed. Verify factory lookup and the owner of `workshop.txt` at runtime. |
+| Unattended Workshop downloads for the items in `workshop.txt` | Documented by the installed server guide. Runtime behavior remains open. |
 | ZMQ stats (`zmq_stats_*`) and ZMQ RCON (`zmq_rcon_*`) | Observed in retail; FnQL implements both |
 | `serverstartup`, `sv_tags`, `sv_idleExit`, `sv_quitOnEmpty`, `sv_master`, `sv_setSteamAccount` | Observed; FnQL owns all six ([`SERVER_CVAR_COMPATIBILITY.md`](SERVER_CVAR_COMPATIBILITY.md)) |
 
@@ -248,8 +248,11 @@ below. V1 and V2 can start now, beside D1.
 
 ### D0. QLDS evidence
 
-Owner: FnQL. Read-only; nothing from QLDS is committed except hashes and
-schemas.
+FnQL owns this read-only investigation. Keep all binaries and raw captures
+local. Commit only measurements, hashes and schemas. The
+[first inventory](QLDS_EVIDENCE.md) covers the Linux binaries and their
+Steam dependencies. It is the first part of
+[QLINUX-01](QL_COMPATIBILITY_ROADMAP.md#9-native-linux-support).
 
 - Install app 349090 with SteamCMD (anonymous), on Linux and, if it exists,
   Windows. Inventory each `qzeroded`:
@@ -747,10 +750,9 @@ Each item is optional and default-off.
 1. **QLDS installs as basepath.** `AGENTS.md` names the retail client
    install. A free SteamCMD install of app 349090 is the normal hosting path
    and carries retail content legitimately. Should it be accepted?
-2. **Steam on Linux and x86_64.** Constraint 9 says x86_64 has no Steam
-   provider, which is true on Windows. Linux x86_64 QLDS appears to ship a
-   64-bit Steam runtime and hosts `qagamex64.so` (inference, until D0
-   confirms it). Should constraint 9 be amended for Linux?
+2. **Steam on Linux and x86_64.** D0 confirmed an AMD64 Steam API and
+   `qagamex64.so` in the depot. Verify server startup and the private
+   provider on Linux before revisiting the platform and distribution rules.
 3. **Python runtime.** Administrator-supplied libpython only (recommended,
    matching libzmq), or a bundled one through a Meson wrap.
 4. **minqlx API compatibility.** The bridge is a clean-room rewrite of a

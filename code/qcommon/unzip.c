@@ -1105,6 +1105,16 @@ static int unzlocal_getByte(FILE *fin,int *pi)
 /* ===========================================================================
    Reads a long in LSB order from the given gz_stream. Sets 
 */
+static uLong unzlocal_le16( const byte *p )
+{
+	return (uLong)p[0] | ( (uLong)p[1] << 8 );
+}
+
+static uLong unzlocal_le32( const byte *p )
+{
+	return (uLong)p[0] | ( (uLong)p[1] << 8 ) | ( (uLong)p[2] << 16 ) | ( (uLong)p[3] << 24 );
+}
+
 static int unzlocal_getShort (FILE* fin, uLong *pX)
 {
 	short	v;
@@ -1114,7 +1124,7 @@ static int unzlocal_getShort (FILE* fin, uLong *pX)
 		return UNZ_ERRNO;
 	}
 
-	*pX = LittleShort(v);
+	*pX = (unsigned short)LittleShort(v);
 	return UNZ_OK;
 
 /*
@@ -1146,7 +1156,7 @@ static int unzlocal_getLong (FILE *fin, uLong *pX)
 		return UNZ_ERRNO;
 	}
 
-	*pX = LittleLong(v);
+	*pX = (unsigned int)LittleLong(v);
 	return UNZ_OK;
 
 /*
@@ -1250,57 +1260,38 @@ extern  int unzStringFileNameCompare (const char* fileName1,const char* fileName
 */
 extern uLong unzlocal_SearchCentralDir(FILE *fin)
 {
-	unsigned char buf[BUFREADCOMMENT+4];
-	uLong uSizeFile;
-	uLong uBackRead;
-	uLong uMaxBack=0xffff; /* maximum size of global comment */
-	uLong uPosFound=0;
-	
-	if (fseek(fin,0,SEEK_END) != 0)
-		return 0;
+	enum { endSize = 22 };
+	unsigned char buf[BUFREADCOMMENT + endSize - 1];
+	long end;
+	uLong last, left, fallback = 0;
 
-
-	uSizeFile = ftell( fin );
-	
-	if (uMaxBack>uSizeFile)
-		uMaxBack = uSizeFile;
-
-	//buf = (unsigned char*)ALLOC(BUFREADCOMMENT+4);
-	//if (buf==NULL)
-	//	return 0;
-
-	uBackRead = 4;
-	while (uBackRead<uMaxBack)
-	{
-		uLong uReadSize,uReadPos ;
+	if ( fseek( fin, 0, SEEK_END ) || ( end = ftell( fin ) ) < endSize ) return 0;
+	last = (uLong)end - endSize;
+	left = last < 0xffff ? last + 1 : 0x10000;
+	while ( left ) {
+		/* Overlap reads so even a record at a block boundary is complete. */
+		uLong count = left < BUFREADCOMMENT ? left : BUFREADCOMMENT;
+		uLong start = last + 1 - count;
+		size_t bytes = count + endSize - 1;
 		int i;
-		if (uBackRead+BUFREADCOMMENT>uMaxBack) 
-			uBackRead = uMaxBack;
-		else
-			uBackRead+=BUFREADCOMMENT;
-		uReadPos = uSizeFile-uBackRead ;
-		
-		uReadSize = ((BUFREADCOMMENT+4) < (uSizeFile-uReadPos)) ? 
-                     (BUFREADCOMMENT+4) : (uSizeFile-uReadPos);
-		if (fseek(fin,uReadPos,SEEK_SET)!=0)
-			break;
-
-		if (fread(buf,(uInt)uReadSize,1,fin)!=1)
-			break;
-
-                for (i=(int)uReadSize-3; (i--)>0;)
-			if (((*(buf+i))==0x50) && ((*(buf+i+1))==0x4b) && 
-				((*(buf+i+2))==0x05) && ((*(buf+i+3))==0x06))
-			{
-				uPosFound = uReadPos+i;
-				break;
-			}
-
-		if (uPosFound!=0)
-			break;
+		if ( fseek( fin, start, SEEK_SET ) || fread( buf, 1, bytes, fin ) != bytes )
+			return 0;
+		for ( i = (int)count - 1; i >= 0; --i ) {
+			const unsigned char *record = buf + i;
+			uLong comment, available;
+			if ( record[0] != 0x50 || record[1] != 0x4b ||
+				record[2] != 0x05 || record[3] != 0x06 ) continue;
+			comment = record[20] | ( (unsigned)record[21] << 8 );
+			available = (uLong)end - endSize - ( start + i );
+			/* A comment can itself contain the signature. Prefer the record
+			 * ending at EOF, but keep support for paks with trailing bytes. */
+			if ( comment == available ) return start + i;
+			if ( !fallback && comment < available ) fallback = start + i;
+		}
+		left -= count;
+		if ( left ) last = start - 1;
 	}
-	//TRYFREE(buf);
-	return uPosFound;
+	return fallback;
 }
 
 extern unzFile unzReOpen (const char* path, unzFile file)
@@ -1308,14 +1299,20 @@ extern unzFile unzReOpen (const char* path, unzFile file)
 	unz_s *s;
 	FILE * fin;
 
-    fin=F_OPEN(path,"rb");
-	if (fin==NULL)
+	if ( !file || !path ) return NULL;
+	fin = F_OPEN( path, "rb" );
+	if ( !fin ) return NULL;
+	s = (unz_s *)ALLOC( sizeof( *s ) );
+	if ( !s ) {
+		fclose( fin );
 		return NULL;
+	}
 
-	s=(unz_s*)ALLOC(sizeof(unz_s));
-	Com_Memcpy(s, (unz_s*)file, sizeof(unz_s));
-
+	/* A reopened archive shares the directory metadata, never the active
+	 * inflate state, which belongs exclusively to the original reader. */
+	*s = *(const unz_s *)file;
 	s->file = fin;
+	s->pfile_in_zip_read = NULL;
 	return (unzFile)s;	
 }
 
@@ -1330,7 +1327,7 @@ extern unzFile unzReOpen (const char* path, unzFile file)
 */
 extern unzFile unzOpen (const char* path)
 {
-	unz_s us;
+	unz_s us = { 0 };
 	unz_s *s;
 	uLong central_pos,uL;
 	FILE * fin ;
@@ -1394,8 +1391,8 @@ extern unzFile unzOpen (const char* path)
 	if (unzlocal_getShort(fin,&us.gi.size_comment)!=UNZ_OK)
 		err=UNZ_ERRNO;
 
-	if ((central_pos<us.offset_central_dir+us.size_central_dir) && 
-		(err==UNZ_OK))
+	if ( us.offset_central_dir > central_pos ||
+		us.size_central_dir > central_pos - us.offset_central_dir )
 		err=UNZ_BADZIPFILE;
 
 	if (err!=UNZ_OK)
@@ -1411,6 +1408,10 @@ extern unzFile unzOpen (const char* path)
     us.pfile_in_zip_read = NULL;
 	
 	s=(unz_s*)ALLOC(sizeof(unz_s));
+	if ( !s ) {
+		fclose( fin );
+		return NULL;
+	}
 	*s=us;
 //	unzGoToFirstFile((unzFile)s);	
 	return (unzFile)s;	
@@ -1494,8 +1495,13 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 	if (file==NULL)
 		return UNZ_PARAMERROR;
 	s=(unz_s*)file;
+	/* Check offsets before adding the optional self-extracting prefix. */
+	if ( s->pos_in_central_dir < s->offset_central_dir ||
+		s->pos_in_central_dir - s->offset_central_dir > s->size_central_dir ||
+		s->size_central_dir - ( s->pos_in_central_dir - s->offset_central_dir ) < SIZECENTRALDIRITEM )
+		return UNZ_BADZIPFILE;
 	if (fseek(s->file,s->pos_in_central_dir+s->byte_before_the_zipfile,SEEK_SET)!=0)
-		err=UNZ_ERRNO;
+		return UNZ_ERRNO;
 
 #if 1 // try ro reduce fread() overhead
 	if ( unzlocal_getData( s->file, buf, 46 ) != UNZ_OK )
@@ -1506,22 +1512,22 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 	//	return UNZ_BADZIPFILE;
 	if ( memcmp( buf, "\x50\x4b\x01\x02", 4 ) != 0 )
 		return UNZ_BADZIPFILE;
-	file_info.version = LittleShort( *(short*)(buf+4) );
-	file_info.version_needed  = LittleShort( *(short*)(buf+6) );
-	file_info.flag = LittleShort( *(short*)(buf+8) );
-	file_info.compression_method = LittleShort( *(short*)(buf+10) );
-	file_info.dosDate = LittleLong( *(int*)(buf+12) );
+	file_info.version = unzlocal_le16( buf+4 );
+	file_info.version_needed  = unzlocal_le16( buf+6 );
+	file_info.flag = unzlocal_le16( buf+8 );
+	file_info.compression_method = unzlocal_le16( buf+10 );
+	file_info.dosDate = unzlocal_le32( buf+12 );
 	unzlocal_DosDateToTmuDate( file_info.dosDate, &file_info.tmu_date );
-	file_info.crc = LittleLong( *(int*)(buf+16) );
-	file_info.compressed_size = LittleLong( *(int*)(buf+20) );
-	file_info.uncompressed_size = LittleLong( *(int*)(buf+24) );
-	file_info.size_filename = LittleShort( *(short*)(buf+28) );
-	file_info.size_file_extra = LittleShort( *(short*)(buf+30) );
-	file_info.size_file_comment = LittleShort( *(short*)(buf+32) );
-	file_info.disk_num_start = LittleShort( *(short*)(buf+34) );
-	file_info.internal_fa = LittleShort( *(short*)(buf+36) );
-	file_info.external_fa = LittleLong( *(int*)(buf+38) );
-	file_info_internal.offset_curfile = LittleLong( *(int*)(buf+42) );
+	file_info.crc = unzlocal_le32( buf+16 );
+	file_info.compressed_size = unzlocal_le32( buf+20 );
+	file_info.uncompressed_size = unzlocal_le32( buf+24 );
+	file_info.size_filename = unzlocal_le16( buf+28 );
+	file_info.size_file_extra = unzlocal_le16( buf+30 );
+	file_info.size_file_comment = unzlocal_le16( buf+32 );
+	file_info.disk_num_start = unzlocal_le16( buf+34 );
+	file_info.internal_fa = unzlocal_le16( buf+36 );
+	file_info.external_fa = unzlocal_le32( buf+38 );
+	file_info_internal.offset_curfile = unzlocal_le32( buf+42 );
 #else
 
 	/* we check the magic */
@@ -1578,6 +1584,11 @@ static int unzlocal_GetCurrentFileInfoInternal (unzFile file,
 	if (unzlocal_getLong(s->file,&file_info_internal.offset_curfile) != UNZ_OK)
 		err=UNZ_ERRNO;
 #endif
+
+	if ( err != UNZ_OK ) return err;
+	if ( file_info.size_filename + file_info.size_file_extra + file_info.size_file_comment >
+		s->size_central_dir - ( s->pos_in_central_dir - s->offset_central_dir ) - SIZECENTRALDIRITEM )
+		return UNZ_BADZIPFILE;
 
 	lSeek+=file_info.size_filename;
 	if ((err==UNZ_OK) && (szFileName!=NULL))
@@ -1669,10 +1680,26 @@ extern int unzGetCurrentFileInfo (	unzFile file, unz_file_info *pfile_info,
 									void *extraField, uLong extraFieldBufferSize,
 									char *szComment, uLong commentBufferSize)
 {
-	return unzlocal_GetCurrentFileInfoInternal(file,pfile_info,NULL,
-												szFileName,fileNameBufferSize,
-												extraField,extraFieldBufferSize,
-												szComment,commentBufferSize);
+	unz_s *s = (unz_s *)file;
+	int err;
+	long saved = 0;
+
+	if ( !s ) return UNZ_PARAMERROR;
+	if ( s->pfile_in_zip_read ) {
+		/* The metadata was validated on selection. Avoid a directory seek
+		 * for whole-file checks and preserve the next refill for other queries. */
+		if ( s->current_file_ok && !szFileName && !extraField && !szComment ) {
+			if ( pfile_info ) *pfile_info = s->cur_file_info;
+			return UNZ_OK;
+		}
+		saved = ftell( s->file );
+		if ( saved < 0 ) return UNZ_ERRNO;
+	}
+	err = unzlocal_GetCurrentFileInfoInternal( file, pfile_info, NULL,
+		szFileName, fileNameBufferSize, extraField, extraFieldBufferSize,
+		szComment, commentBufferSize );
+	if ( s->pfile_in_zip_read && fseek( s->file, saved, SEEK_SET ) ) return UNZ_ERRNO;
+	return err;
 }
 
 /*
@@ -1758,7 +1785,7 @@ extern int unzSetCurrentFileInfoPosition (unzFile file, unsigned long pos )
 											   &s->cur_file_info_internal,
 											   NULL,0,NULL,0,NULL,0);
 	s->current_file_ok = (err == UNZ_OK);
-	return UNZ_OK;
+	return err;
 }
 
 /*
@@ -1775,11 +1802,10 @@ extern int unzLocateFile (unzFile file, const char *szFileName, int iCaseSensiti
 	int err;
 
 	
-	uLong num_fileSaved;
-	uLong pos_in_central_dirSaved;
+	unz_s saved;
+	long position;
 
-
-	if (file==NULL)
+	if ( !file || !szFileName )
 		return UNZ_PARAMERROR;
 
 	if (strlen(szFileName)>=UNZ_MAXFILENAMEINZIP)
@@ -1789,25 +1815,22 @@ extern int unzLocateFile (unzFile file, const char *szFileName, int iCaseSensiti
 	if (!s->current_file_ok)
 		return UNZ_END_OF_LIST_OF_FILE;
 
-	num_fileSaved = s->num_file;
-	pos_in_central_dirSaved = s->pos_in_central_dir;
-
-	err = unzGoToFirstFile(file);
-
-	while (err == UNZ_OK)
-	{
-		char szCurrentFileName[UNZ_MAXFILENAMEINZIP+1];
-		unzGetCurrentFileInfo(file,NULL,
-								szCurrentFileName,sizeof(szCurrentFileName)-1,
-								NULL,0,NULL,0);
-		if (unzStringFileNameCompare(szCurrentFileName,
-										szFileName,iCaseSensitivity)==0)
-			return UNZ_OK;
-		err = unzGoToNextFile(file);
+	/* A miss must leave the selected header and any active reader intact. */
+	saved = *s;
+	position = ftell( s->file );
+	if ( position < 0 ) return UNZ_ERRNO;
+	err = unzGoToFirstFile( file );
+	while ( err == UNZ_OK ) {
+		char name[UNZ_MAXFILENAMEINZIP];
+		if ( s->cur_file_info.size_filename < sizeof( name ) ) {
+			err = unzGetCurrentFileInfo( file, NULL, name, sizeof( name ), NULL, 0, NULL, 0 );
+			if ( err != UNZ_OK ) break;
+			if ( !unzStringFileNameCompare( name, szFileName, iCaseSensitivity ) ) return UNZ_OK;
+		}
+		err = unzGoToNextFile( file );
 	}
-
-	s->num_file = num_fileSaved ;
-	s->pos_in_central_dir = pos_in_central_dirSaved ;
+	*s = saved;
+	if ( fseek( s->file, position, SEEK_SET ) ) return UNZ_ERRNO;
 	return err;
 }
 
@@ -1831,6 +1854,10 @@ static int unzlocal_CheckCurrentFileCoherencyHeader (unz_s* s, uInt* piSizeVar,
 	*piSizeVar = 0;
 	*poffset_local_extrafield = 0;
 	*psize_local_extrafield = 0;
+
+	if ( s->cur_file_info_internal.offset_curfile > s->offset_central_dir ||
+		s->offset_central_dir - s->cur_file_info_internal.offset_curfile < SIZEZIPLOCALHEADER )
+		return UNZ_BADZIPFILE;
 
 	if (fseek(s->file,s->cur_file_info_internal.offset_curfile +
 								s->byte_before_the_zipfile,SEEK_SET)!=0)
@@ -1895,6 +1922,16 @@ static int unzlocal_CheckCurrentFileCoherencyHeader (unz_s* s, uInt* piSizeVar,
 	*psize_local_extrafield = (uInt)size_extra_field;
 
 	*piSizeVar += (uInt)size_extra_field;
+
+	if ( err == UNZ_OK ) {
+		uLong available = s->offset_central_dir - s->cur_file_info_internal.offset_curfile - SIZEZIPLOCALHEADER;
+		if ( *piSizeVar > available || s->cur_file_info.compressed_size > available - *piSizeVar )
+			return UNZ_BADZIPFILE;
+		/* Stored entries have no decoder to produce missing bytes. */
+		if ( !s->cur_file_info.compression_method &&
+			s->cur_file_info.compressed_size != s->cur_file_info.uncompressed_size )
+			return UNZ_BADZIPFILE;
+	}
 
 	return err;
 }
@@ -1967,15 +2004,12 @@ extern int unzOpenCurrentFile (unzFile file)
 	  pfile_in_zip_read_info->stream.opaque = (voidp)0; 
       
 	  err=inflateInit2(&pfile_in_zip_read_info->stream, -MAX_WBITS);
-	  if (err == Z_OK)
-	    pfile_in_zip_read_info->stream_initialised=1;
-        /* windowBits is passed < 0 to tell that there is no zlib header.
-         * Note that in this case inflate *requires* an extra "dummy" byte
-         * after the compressed stream in order to complete decompression and
-         * return Z_STREAM_END. 
-         * In unzip, i don't wait absolutely Z_STREAM_END because I known the 
-         * size of both compressed and uncompressed data
-         */
+	  if (err != Z_OK) {
+	    TRYFREE(pfile_in_zip_read_info->read_buffer);
+	    TRYFREE(pfile_in_zip_read_info);
+	    return err;
+	  }
+	  pfile_in_zip_read_info->stream_initialised=1;
 	}
 	pfile_in_zip_read_info->rest_read_compressed = 
             s->cur_file_info.compressed_size ;
@@ -2062,20 +2096,16 @@ extern int unzReadCurrentFile  (unzFile file, void *buf, unsigned len)
 
 		if (pfile_in_zip_read_info->compression_method==0)
 		{
-			uInt uDoCopy,i ;
+			uInt uDoCopy;
 			if (pfile_in_zip_read_info->stream.avail_out < 
                             pfile_in_zip_read_info->stream.avail_in)
 				uDoCopy = pfile_in_zip_read_info->stream.avail_out ;
 			else
 				uDoCopy = pfile_in_zip_read_info->stream.avail_in ;
 				
-			for (i=0;i<uDoCopy;i++)
-				*(pfile_in_zip_read_info->stream.next_out+i) =
-                        *(pfile_in_zip_read_info->stream.next_in+i);
-					
-//			pfile_in_zip_read_info->crc32 = crc32(pfile_in_zip_read_info->crc32,
-//								pfile_in_zip_read_info->stream.next_out,
-//								uDoCopy);
+			if ( !uDoCopy ) return UNZ_BADZIPFILE;
+			Com_Memcpy( pfile_in_zip_read_info->stream.next_out,
+				pfile_in_zip_read_info->stream.next_in, uDoCopy );
 			pfile_in_zip_read_info->rest_read_uncompressed-=uDoCopy;
 			pfile_in_zip_read_info->stream.avail_in -= uDoCopy;
 			pfile_in_zip_read_info->stream.avail_out -= uDoCopy;
@@ -2127,9 +2157,32 @@ extern int unzReadCurrentFile  (unzFile file, void *buf, unsigned len)
 }
 
 
-/*
-  Give the current position in uncompressed data
-*/
+/* Direct access to a stored entry needs no replay of its prefix. */
+extern int unzSeekStored( unzFile file, unsigned long target )
+{
+	unz_s *s = (unz_s *)file;
+	file_in_zip_read_info_s *entry;
+	uLong start, length;
+	if ( !s || !s->pfile_in_zip_read ) return UNZ_PARAMERROR;
+	entry = s->pfile_in_zip_read;
+	length = entry->stream.total_out + entry->rest_read_uncompressed;
+	if ( entry->compression_method || target > length )
+		return UNZ_PARAMERROR;
+
+	/* Open validated the complete byte range against the central directory.
+	 * Discard prefetched input only after the underlying seek succeeds. */
+	start = entry->offset_local_extrafield + entry->size_local_extrafield;
+	if ( fseek( entry->file, entry->byte_before_the_zipfile + start + target, SEEK_SET ) )
+		return UNZ_ERRNO;
+	entry->pos_in_zipfile = start + target;
+	entry->stream.avail_in = 0;
+	entry->stream.total_out = target;
+	entry->rest_read_compressed = entry->rest_read_uncompressed =
+		length - target;
+	return UNZ_OK;
+}
+
+/* Give the current position in uncompressed data. */
 extern long unztell (unzFile file)
 {
 	unz_s* s;
@@ -2210,14 +2263,17 @@ extern int unzGetLocalExtrafield (unzFile file,void *buf,unsigned len)
 	if (read_now==0)
 		return 0;
 	
-	if (fseek(pfile_in_zip_read_info->file,
-              pfile_in_zip_read_info->offset_local_extrafield + 
-			  pfile_in_zip_read_info->pos_local_extrafield,SEEK_SET)!=0)
-		return UNZ_ERRNO;
-
-	if (fread(buf,(uInt)size_to_read,1,pfile_in_zip_read_info->file)!=1)
-		return UNZ_ERRNO;
-
+	{
+		FILE *input = pfile_in_zip_read_info->file;
+		long saved = ftell( input );
+		uLong position = pfile_in_zip_read_info->byte_before_the_zipfile +
+			pfile_in_zip_read_info->offset_local_extrafield + pfile_in_zip_read_info->pos_local_extrafield;
+		size_t got;
+		if ( saved < 0 || fseek( input, position, SEEK_SET ) ) return UNZ_ERRNO;
+		got = fread( buf, 1, read_now, input );
+		if ( fseek( input, saved, SEEK_SET ) || got != read_now ) return UNZ_ERRNO;
+		pfile_in_zip_read_info->pos_local_extrafield += read_now;
+	}
 	return (int)read_now;
 }
 
@@ -2268,29 +2324,20 @@ extern int unzCloseCurrentFile (unzFile file)
 */
 extern int unzGetGlobalComment (unzFile file, char *szComment, uLong uSizeBuf)
 {
-	unz_s* s;
-	uLong uReadThis ;
-	if (file==NULL)
-		return UNZ_PARAMERROR;
-	s=(unz_s*)file;
-
-	uReadThis = uSizeBuf;
-	if (uReadThis>s->gi.size_comment)
-		uReadThis = s->gi.size_comment;
-
-	if (fseek(s->file,s->central_pos+22,SEEK_SET)!=0)
-		return UNZ_ERRNO;
-
-	if (uReadThis>0)
-    {
-      *szComment='\0';
-	  if (fread(szComment,(uInt)uReadThis,1,s->file)!=1)
-		return UNZ_ERRNO;
-    }
-
-	if ((szComment != NULL) && (uSizeBuf > s->gi.size_comment))
-		*(szComment+s->gi.size_comment)='\0';
-	return (int)uReadThis;
+	unz_s *s = (unz_s *)file;
+	uLong count;
+	if ( !s || ( uSizeBuf && !szComment ) ) return UNZ_PARAMERROR;
+	count = uSizeBuf < s->gi.size_comment ? uSizeBuf : s->gi.size_comment;
+	if ( count ) {
+		long saved = ftell( s->file );
+		size_t got;
+		if ( saved < 0 || fseek( s->file, s->central_pos + 22, SEEK_SET ) )
+			return UNZ_ERRNO;
+		got = fread( szComment, 1, count, s->file );
+		if ( fseek( s->file, saved, SEEK_SET ) || got != count ) return UNZ_ERRNO;
+	}
+	if ( uSizeBuf > count ) szComment[count] = '\0';
+	return (int)count;
 }
 
 /* infblock.h -- header to use infblock.c

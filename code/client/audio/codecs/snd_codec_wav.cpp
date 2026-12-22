@@ -28,12 +28,12 @@ extern "C" {
 
 #include "../../client_cpp.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
 using fnql::AllocateZoneMemory;
 using fnql::FileRead;
-using fnql::FileReadObject;
 using fnql::OpenFileRead;
 using fnql::ScopedFileHandle;
 using fnql::ScopedTempMemory;
@@ -42,7 +42,8 @@ using fnql::ScopedZoneMemory;
 namespace {
 
 // The rest of the sound pipeline only consumes 8/16-bit integer PCM, so
-// 24-bit integer and 32-bit float sources are converted to 16-bit here.
+// 24/32-bit integer, 32-bit float and multichannel unsigned PCM8 sources
+// are converted to 16-bit here.
 constexpr int kWavFormatPCM = 0x0001;
 constexpr int kWavFormatIEEEFloat = 0x0003;
 constexpr int kWavFormatExtensible = 0xFFFE;
@@ -58,81 +59,78 @@ struct WavSourceFormat {
 struct WavStreamState {
 	int format;
 	int width;
+	// Retain a split source scalar if the filesystem stalls mid-read.
+	byte pending[3];
+	int pendingBytes;
 };
 
-/*
-=================
-FGetLittleLong
-=================
-*/
-int FGetLittleLong( fileHandle_t f ) {
-	int v;
-
-	FileReadObject( f, v );
-
-	return LittleLong( v );
+// File lengths and filesystem read/seek counts use signed int. Keep each
+// chunk within both the physical file and its declared RIFF container.
+unsigned int WavLittleLong( const byte *p ) {
+	return static_cast<unsigned int>( p[0] ) |
+		( static_cast<unsigned int>( p[1] ) << 8 ) |
+		( static_cast<unsigned int>( p[2] ) << 16 ) |
+		( static_cast<unsigned int>( p[3] ) << 24 );
 }
 
-/*
-=================
-FGetLittleShort
-=================
-*/
-short FGetLittleShort( fileHandle_t f ) {
-	short v;
-
-	FileReadObject( f, v );
-
-	return LittleShort( v );
+int WavLittleShort( const byte *p ) {
+	return p[0] | ( static_cast<int>( p[1] ) << 8 );
 }
 
-int FGetLittleUnsignedShort( fileHandle_t f ) {
-	return static_cast<int>( static_cast<unsigned short>( FGetLittleShort( f ) ) );
-}
+struct WavReader {
+	fileHandle_t file;
+	int remaining;
 
-/*
-=================
-S_ReadChunkInfo
-=================
-*/
-int S_ReadChunkInfo( fileHandle_t f, char *name ) {
-	name[4] = '\0';
-
-	const int r = FileRead( f, name, 4 );
-	if ( r != 4 ) {
-		return -1;
+	bool Read( void *buffer, int bytes ) {
+		if ( bytes < 0 || bytes > remaining || FileRead( file, buffer, bytes ) != bytes ) {
+			return false;
+		}
+		remaining -= bytes;
+		return true;
 	}
 
-	const int len = FGetLittleLong( f );
-	if ( len < 0 ) {
-		Com_Printf( S_COLOR_YELLOW "WARNING: Negative chunk length\n" );
-		return -1;
+	bool Skip( int bytes ) {
+		if ( bytes < 0 || bytes > remaining ) {
+			return false;
+		}
+		if ( bytes ) {
+			const int before = FS_FTell( file );
+			// Loose files return zero on success; ZIP seeks return the offset.
+			// Verify the resulting position as ZIP seeks can hide short reads.
+			if ( before < 0 || before > 0x7fffffff - bytes ||
+				FS_Seek( file, bytes, FS_SEEK_CUR ) < 0 || FS_FTell( file ) != before + bytes ) {
+				return false;
+			}
+		}
+		remaining -= bytes;
+		return true;
 	}
+};
 
-	return len;
-}
-
-/*
-=================
-S_FindRIFFChunk
-
-Returns the length of the data in the chunk, or -1 if not found
-=================
-*/
-int S_FindRIFFChunk( fileHandle_t f, const char *chunk ) {
-	std::array<char, 5> name;
-	int len;
-
-	while ( ( len = S_ReadChunkInfo( f, name.data() ) ) >= 0 ) {
-		if ( !Q_strncmp( name.data(), chunk, 4 ) ) {
+int S_FindRIFFChunk( WavReader &reader, const char *chunk ) {
+	std::array<byte, 8> header{};
+	while ( reader.remaining >= 8 ) {
+		if ( !reader.Read( header.data(), 8 ) ) {
+			return -1;
+		}
+		const unsigned int length = WavLittleLong( header.data() + 4 );
+		if ( length > static_cast<unsigned int>( reader.remaining ) ) {
+			return -1;
+		}
+		const int len = static_cast<int>( length );
+		if ( std::memcmp( header.data(), chunk, 4 ) == 0 ) {
+			// A final data payload may omit its unused pad byte. Padding is
+			// required only when advancing to another chunk (including fmt).
 			return len;
 		}
-
-		len = PAD( len, 2 );
-
-		FS_Seek( f, len, FS_SEEK_CUR );
+		const int padding = len & 1;
+		if ( padding > reader.remaining - len ) {
+			return -1;
+		}
+		if ( !reader.Skip( len + padding ) ) {
+			return -1;
+		}
 	}
-
 	return -1;
 }
 
@@ -152,17 +150,21 @@ void S_ByteSwapRawSamples( int samples, int width, int s_channels, byte *data ) 
 		return;
 	}
 
-	if ( s_channels == 2 ) {
-		samples <<= 1;
-	}
+	// Header validation bounds the decoded byte count, including all channels.
+	samples *= s_channels;
 
-	auto *sampleData = reinterpret_cast<short *>( data );
-	for ( int i = 0; i < samples; i++ ) {
-		sampleData[i] = LittleShort( sampleData[i] );
+	// The stream destination is a byte buffer and may be unaligned.
+	for ( int i = 0; i < samples; i++, data += 2 ) {
+		const byte low = data[0];
+		data[0] = data[1];
+		data[1] = low;
 	}
 }
 
 short ConvertWavSampleToPCM16( const byte *src, const WavSourceFormat &source ) {
+	if ( source.format == kWavFormatPCM && source.width == 1 ) {
+		return static_cast<short>( ( static_cast<int>( src[0] ) - 128 ) * 256 );
+	}
 	if ( source.format == kWavFormatIEEEFloat ) {
 		unsigned int bits = static_cast<unsigned int>( src[0] ) |
 			( static_cast<unsigned int>( src[1] ) << 8 ) |
@@ -178,20 +180,52 @@ short ConvertWavSampleToPCM16( const byte *src, const WavSourceFormat &source ) 
 		return static_cast<short>( value * 32767.0f );
 	}
 
-	// 24-bit little-endian signed PCM: keep the top 16 bits.
-	int value = static_cast<int>( src[0] ) |
-		( static_cast<int>( src[1] ) << 8 ) |
-		( static_cast<int>( src[2] ) << 16 );
-	if ( value & 0x800000 ) {
-		value -= 0x1000000;
-	}
-	return static_cast<short>( value >> 8 );
+	// For signed PCM, reduced precision in an extensible container is
+	// left-aligned. The top two bytes always carry the 16-bit result.
+	const byte *msb = src + source.width - 2;
+	return static_cast<short>( msb[0] | ( msb[1] << 8 ) );
 }
 
-void ConvertWavBlockToPCM16( short *dst, const byte *src, int sampleCount, const WavSourceFormat &source ) {
-	for ( int i = 0; i < sampleCount; ++i ) {
-		dst[i] = ConvertWavSampleToPCM16( src + static_cast<size_t>( i ) * static_cast<size_t>( source.width ), source );
+// A positive short read can split even one sample across filesystem reads.
+int ReadWavPayload( fileHandle_t file, byte *destination, int requested ) {
+	int total = 0;
+	while ( total < requested ) {
+		const int count = FileRead( file, destination + total, requested - total );
+		if ( count <= 0 ) break;
+		total += count;
 	}
+	return total;
+}
+
+// Use the same bounded scratch space for whole sounds and for music. All
+// sizes returned to the caller are decoded bytes, including on a short read.
+constexpr int kWavChunkBytes = 12288;
+
+int ReadConvertedWav( fileHandle_t file, byte *output, int bytes, const WavSourceFormat &source,
+	WavStreamState *state = nullptr ) {
+	std::array<byte, kWavChunkBytes> chunk;
+	const int capacity = kWavChunkBytes / source.width;
+	int decoded = 0;
+	while ( bytes - decoded >= 2 ) {
+		const int samples = ( std::min )( ( bytes - decoded ) / 2, capacity );
+		const int prefix = state ? state->pendingBytes : 0;
+		if ( prefix ) std::memcpy( chunk.data(), state->pending, prefix );
+		const int received = prefix + ReadWavPayload( file, chunk.data() + prefix, samples * source.width - prefix );
+		const int count = received / source.width;
+		if ( state ) {
+			state->pendingBytes = received - count * source.width;
+			if ( state->pendingBytes ) {
+				std::memcpy( state->pending, chunk.data() + count * source.width, state->pendingBytes );
+			}
+		}
+		for ( int i = 0; i < count; ++i ) {
+			const short value = ConvertWavSampleToPCM16( chunk.data() + i * source.width, source );
+			std::memcpy( output + decoded + 2 * i, &value, sizeof( value ) );
+		}
+		decoded += 2 * count;
+		if ( count < samples ) break;
+	}
+	return decoded;
 }
 
 /*
@@ -202,80 +236,100 @@ Fills info with the decoded (8/16-bit PCM) stream description and source
 with the on-disk sample format.
 =================
 */
-qboolean S_ReadRIFFHeader( fileHandle_t file, snd_info_t *info, WavSourceFormat *source ) {
-	std::array<char, 16> dump{};
-
-	FileRead( file, dump.data(), 12 );
-
-	const int fmtlen = S_FindRIFFChunk( file, "fmt " );
-	if ( fmtlen < 16 ) {
-		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"fmt\" chunk\n" );
+qboolean S_ReadRIFFHeader( fileHandle_t file, int fileLength, snd_info_t *info, WavSourceFormat *source ) {
+	WavReader reader{ file, fileLength };
+	std::array<byte, 12> riff{};
+	if ( !reader.Read( riff.data(), 12 ) ||
+		std::memcmp( riff.data(), "RIFF", 4 ) != 0 ||
+		std::memcmp( riff.data() + 8, "WAVE", 4 ) != 0 ) {
 		return qfalse;
 	}
+	const unsigned int riffLength = WavLittleLong( riff.data() + 4 );
+	if ( riffLength < 4 || riffLength - 4 > static_cast<unsigned int>( reader.remaining ) ) {
+		return qfalse;
+	}
+	reader.remaining = static_cast<int>( riffLength - 4 );
 
-	int format = FGetLittleUnsignedShort( file );
-	info->channels = FGetLittleShort( file );
-	info->rate = FGetLittleLong( file );
-	FGetLittleLong( file );		// byte rate
-	FGetLittleShort( file );	// block align
-	const int bits = FGetLittleShort( file );
+	const int fmtlen = S_FindRIFFChunk( reader, "fmt " );
+	std::array<byte, 40> fmt{};
+	if ( fmtlen < 16 || !reader.Read( fmt.data(), 16 ) ) {
+		Com_Printf( S_COLOR_RED "ERROR: WAV fmt chunk is missing or truncated\n" );
+		return qfalse;
+	}
+	int format = WavLittleShort( fmt.data() );
+	const int channels = WavLittleShort( fmt.data() + 2 );
+	const unsigned int rate = WavLittleLong( fmt.data() + 4 );
+	const int bits = WavLittleShort( fmt.data() + 14 );
 	int consumed = 16;
-
-	if ( format == kWavFormatExtensible && fmtlen >= 40 ) {
-		FGetLittleShort( file );	// cbSize
-		FGetLittleShort( file );	// valid bits per sample
-		FGetLittleLong( file );		// channel mask
-		// The first two bytes of the SubFormat GUID hold the real format tag.
-		format = FGetLittleUnsignedShort( file );
-		std::array<char, 14> guidRemainder;
-		FileRead( file, guidRemainder.data(), static_cast<int>( guidRemainder.size() ) );
+	if ( format == kWavFormatExtensible ) {
+		if ( fmtlen < 40 || !reader.Read( fmt.data() + 16, 24 ) ) {
+			Com_Printf( S_COLOR_RED "ERROR: WAV extensible format is truncated\n" );
+			return qfalse;
+		}
+		const int extensionBytes = WavLittleShort( fmt.data() + 16 );
+		if ( extensionBytes < 22 || extensionBytes > fmtlen - 18 ) {
+			Com_Printf( S_COLOR_RED "ERROR: invalid WAV extension length\n" );
+			return qfalse;
+		}
+		// PCM/IEEE float GUIDs share this suffix after the two-byte format
+		// tag: xxxxxxxx-0000-0010-8000-00aa00389b71 (Windows SDK ksmedia.h).
+		constexpr std::array<byte, 14> waveGuidSuffix{
+			0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71
+		};
+		if ( std::memcmp( fmt.data() + 26, waveGuidSuffix.data(), waveGuidSuffix.size() ) != 0 ) {
+			Com_Printf( S_COLOR_RED "ERROR: unsupported WAV subformat GUID\n" );
+			return qfalse;
+		}
+		// WAVEFORMATEXTENSIBLE precision cannot exceed its sample container
+		// (Microsoft ksmedia.h contract). Reduced PCM precision is left-aligned,
+		// so the existing container-based conversion retains the correct scale.
+		if ( WavLittleShort( fmt.data() + 18 ) > bits ) {
+			Com_Printf( S_COLOR_RED "ERROR: WAV sample precision exceeds the container width\n" );
+			return qfalse;
+		}
+		format = WavLittleShort( fmt.data() + 24 );
 		consumed = 40;
 	}
-
-	int remaining = fmtlen - consumed;
-	if ( fmtlen & 1 ) {
-		++remaining;
+	if ( !reader.Skip( fmtlen - consumed + ( fmtlen & 1 ) ) ) {
+		return qfalse;
 	}
-	if ( remaining > 0 ) {
-		FS_Seek( file, remaining, FS_SEEK_CUR );
-	}
-
-	if ( format == kWavFormatPCM ) {
-		if ( bits != 8 && bits != 16 && bits != 24 ) {
-			Com_Printf( S_COLOR_RED "ERROR: %d bit PCM sound is not supported\n", bits );
-			return qfalse;
-		}
-	} else if ( format == kWavFormatIEEEFloat ) {
-		if ( bits != 32 ) {
-			Com_Printf( S_COLOR_RED "ERROR: %d bit float sound is not supported\n", bits );
-			return qfalse;
-		}
-	} else {
-		Com_Printf( S_COLOR_RED "ERROR: unsupported WAV format tag %d (only PCM and IEEE float are supported)\n", format );
+	const int blockAlign = WavLittleShort( fmt.data() + 12 );
+	if ( ( format == kWavFormatPCM && bits != 8 && bits != 16 && bits != 24 && bits != 32 ) ||
+		( format == kWavFormatPCM && bits == 32 && blockAlign != 4 * channels ) ||
+		( format == kWavFormatIEEEFloat && bits != 32 ) ||
+		( format != kWavFormatPCM && format != kWavFormatIEEEFloat ) ||
+		channels <= 0 || channels > 32767 || rate == 0 || rate > 0x7fffffffu ) {
+		Com_Printf( S_COLOR_RED "ERROR: unsupported WAV format %d, %d bits, %d channels at %u Hz, block size %d\n",
+			format, bits, channels, rate, blockAlign );
 		return qfalse;
 	}
 
-	if ( info->channels <= 0 || info->rate <= 0 ) {
-		Com_Printf( S_COLOR_RED "ERROR: invalid WAV channel count or sample rate\n" );
-		return qfalse;
-	}
-
-	source->format = format;
-	source->width = bits / 8;
-	source->needsConversion = ( format == kWavFormatIEEEFloat || bits == 24 );
-
-	const int dataSize = S_FindRIFFChunk( file, "data" );
+	const int dataSize = S_FindRIFFChunk( reader, "data" );
 	if ( dataSize < 0 ) {
-		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"data\" chunk\n" );
+		Com_Printf( S_COLOR_RED "ERROR: WAV data chunk is missing or truncated\n" );
 		return qfalse;
 	}
 
-	const int frameBytes = source->width * info->channels;
-	info->samples = dataSize / frameBytes;
-	info->width = source->needsConversion ? 2 : source->width;
-	info->size = info->samples * info->width * info->channels;
-	info->dataofs = 0;
-
+	WavSourceFormat parsedSource;
+	parsedSource.format = format;
+	parsedSource.width = bits / 8;
+	// RawSamples retains its legacy signed PCM8 stereo contract. WAV PCM8
+	// is unsigned for every channel count, so normalize multichannel WAVs
+	// here instead of changing the game-module/raw boundary.
+	parsedSource.needsConversion = bits > 16 || ( bits == 8 && channels > 1 );
+	snd_info_t parsed{};
+	parsed.channels = channels;
+	parsed.rate = static_cast<int>( rate );
+	parsed.samples = dataSize / ( parsedSource.width * channels );
+	parsed.width = parsedSource.needsConversion ? 2 : parsedSource.width;
+	// PCM8 normalization expands samples; check before multiplying signed sizes.
+	if ( parsed.samples > 0x7fffffff / ( parsed.width * channels ) ) {
+		Com_Printf( S_COLOR_RED "ERROR: WAV decoded size exceeds the mixer limit\n" );
+		return qfalse;
+	}
+	parsed.size = parsed.samples * parsed.width * channels;
+	*info = parsed;
+	*source = parsedSource;
 	return qtrue;
 }
 
@@ -298,20 +352,18 @@ S_WAV_CodecLoad
 */
 extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 	ScopedFileHandle file;
-	OpenFileRead( filename, file, qtrue );
+	const int fileLength = OpenFileRead( filename, file, qtrue );
 	if ( !file ) {
 		return nullptr;
 	}
 
 	WavSourceFormat source;
-	if ( !S_ReadRIFFHeader( file.get(), info, &source ) ) {
+	if ( !S_ReadRIFFHeader( file.get(), fileLength, info, &source ) ) {
 		Com_Printf( S_COLOR_RED "ERROR: Incorrect/unsupported format in \"%s\"\n",
 			filename );
 		return nullptr;
 	}
 
-	// Temp hunk memory is LIFO: allocate the returned buffer first so the
-	// source scratch buffer can be released before this function returns.
 	auto bufferStorage = ScopedTempMemory::Allocate( info->size );
 	byte *buffer = bufferStorage.as<byte>();
 	if ( !buffer ) {
@@ -320,38 +372,26 @@ extern "C" void *S_WAV_CodecLoad( const char *filename, snd_info_t *info ) {
 		return nullptr;
 	}
 
+	// FnQL keeps the registered sound's duration if the filesystem fails
+	// after the header and physical extent have already been validated.
 	if ( !source.needsConversion ) {
-		// The data chunk states its own size.  A file cut short of it leaves
-		// the tail of this temp buffer holding whatever was loaded before,
-		// which would be played as sound; make the missing part silence.
 		const int bytesRead = FileRead( file.get(), buffer, info->size );
-		const int filled = bytesRead > 0 ? bytesRead : 0;
+		int filled = bytesRead > 0 ? bytesRead : 0;
+		if ( filled && filled < info->size ) {
+			filled += ReadWavPayload( file.get(), buffer + filled, info->size - filled );
+		}
 		if ( filled < info->size ) {
-			// 8-bit PCM is unsigned, so its silence is the midpoint
-			memset( buffer + filled, info->width == 1 ? 0x80 : 0, static_cast<size_t>( info->size - filled ) );
+			// A partial 16-bit scalar is not a valid sample.
+			filled -= filled % info->width;
+			std::memset( buffer + filled, info->width == 1 ? 0x80 : 0, info->size - filled );
 		}
 		S_ByteSwapRawSamples( info->samples, info->width, info->channels, buffer );
-		return bufferStorage.release();
+	} else {
+		const int filled = ReadConvertedWav( file.get(), buffer, info->size, source );
+		if ( filled < info->size ) {
+			std::memset( buffer + filled, 0, info->size - filled );
+		}
 	}
-
-	const int sampleCount = info->samples * info->channels;
-	const int sourceBytes = sampleCount * source.width;
-	auto sourceStorage = ScopedTempMemory::Allocate( sourceBytes );
-	byte *sourceBuffer = sourceStorage.as<byte>();
-	if ( !sourceBuffer ) {
-		Com_Printf( S_COLOR_RED "ERROR: Out of memory reading \"%s\"\n",
-			filename );
-		return nullptr;
-	}
-
-	const int bytesRead = FileRead( file.get(), sourceBuffer, sourceBytes );
-	const int samplesRead = bytesRead / source.width;
-	ConvertWavBlockToPCM16( reinterpret_cast<short *>( buffer ), sourceBuffer, samplesRead, source );
-	if ( samplesRead < sampleCount ) {
-		std::memset( buffer + static_cast<size_t>( samplesRead ) * sizeof( short ), 0,
-			static_cast<size_t>( sampleCount - samplesRead ) * sizeof( short ) );
-	}
-
 	return bufferStorage.release();
 }
 
@@ -367,7 +407,7 @@ extern "C" snd_stream_t *S_WAV_CodecOpenStream( const char *filename ) {
 	}
 
 	WavSourceFormat source;
-	if ( !S_ReadRIFFHeader( rv->file, &rv->info, &source ) ) {
+	if ( !S_ReadRIFFHeader( rv->file, rv->length, &rv->info, &source ) ) {
 		S_CodecUtilClose( &rv );
 		return nullptr;
 	}
@@ -381,6 +421,7 @@ extern "C" snd_stream_t *S_WAV_CodecOpenStream( const char *filename ) {
 		}
 		state->format = source.format;
 		state->width = source.width;
+		state->pendingBytes = 0;
 		rv->ptr = stateStorage.release();
 	}
 
@@ -406,52 +447,27 @@ S_WAV_CodecReadStream
 =================
 */
 extern "C" int S_WAV_CodecReadStream( snd_stream_t *stream, int bytes, void *buffer ) {
-	const int remaining = stream->info.size - stream->pos;
-	if ( remaining <= 0 ) {
+	if ( !stream || !buffer || bytes <= 0 || stream->pos < 0 || stream->pos >= stream->info.size ) {
 		return 0;
 	}
-	if ( bytes > remaining ) {
-		bytes = remaining;
-	}
+	bytes = ( std::min )( bytes, stream->info.size - stream->pos );
+	auto *out = static_cast<byte *>( buffer );
 
-	const auto *state = static_cast<const WavStreamState *>( stream->ptr );
+	auto *state = static_cast<WavStreamState *>( stream->ptr );
 	if ( state == nullptr ) {
-		stream->pos += bytes;
-		const int samples = ( bytes / stream->info.width ) / stream->info.channels;
-		FileRead( stream->file, buffer, bytes );
-		S_ByteSwapRawSamples( samples, stream->info.width, stream->info.channels, static_cast<byte *>( buffer ) );
-		return bytes;
+		const int bytesRead = ReadWavPayload( stream->file, out, bytes );
+		if ( bytesRead <= 0 ) {
+			return 0;
+		}
+		stream->pos += bytesRead;
+		// Swap every complete scalar sample, including an incomplete final frame.
+		const int samples = bytesRead / stream->info.width;
+		S_ByteSwapRawSamples( samples, stream->info.width, 1, static_cast<byte *>( buffer ) );
+		return bytesRead;
 	}
 
-	// Decode 24-bit or float source samples to 16-bit through a bounded
-	// scratch buffer; stream->pos tracks decoded bytes.
-	WavSourceFormat source;
-	source.format = state->format;
-	source.width = state->width;
-	source.needsConversion = true;
-
-	std::array<byte, 12288> sourceChunk;
-	const int requestedSamples = bytes / static_cast<int>( sizeof( short ) );
-	auto *out = static_cast<short *>( buffer );
-	int decodedSamples = 0;
-
-	while ( decodedSamples < requestedSamples ) {
-		const int samplesThisPass = ( std::min )( requestedSamples - decodedSamples,
-			static_cast<int>( sourceChunk.size() ) / source.width );
-		const int sourceBytes = samplesThisPass * source.width;
-		const int bytesRead = FileRead( stream->file, sourceChunk.data(), sourceBytes );
-		const int samplesRead = bytesRead / source.width;
-		if ( samplesRead <= 0 ) {
-			break;
-		}
-		ConvertWavBlockToPCM16( out + decodedSamples, sourceChunk.data(), samplesRead, source );
-		decodedSamples += samplesRead;
-		if ( samplesRead < samplesThisPass ) {
-			break;
-		}
-	}
-
-	const int decodedBytes = decodedSamples * static_cast<int>( sizeof( short ) );
+	const WavSourceFormat source{ state->format, state->width, true };
+	const int decodedBytes = ReadConvertedWav( stream->file, out, bytes, source, state );
 	stream->pos += decodedBytes;
 	return decodedBytes;
 }

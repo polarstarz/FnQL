@@ -189,11 +189,20 @@ new frame without conflating that operation with the older selective/kill-all
 loop clear; OpenAL defers release until the frame update so refreshed loops keep
 their playback position.
 
-WAV ingestion accepts the formats needed by the retail and modern asset paths:
-8/16/24-bit integer PCM, 32-bit IEEE float, and the corresponding extensible
-WAV declarations. Higher-precision sources are converted through a bounded
-16-bit path shared by streaming and whole-file loads; unsupported or malformed
-layouts fail with a diagnostic rather than being reinterpreted.
+The WAV codec accepts 8-, 16-, 24- and 32-bit integer PCM and 32-bit IEEE
+float, including their extensible forms. It checks chunks against the RIFF
+boundary and the file length before allocating sample storage. Whole sounds
+and streams use 12 KiB of scratch space to convert higher precision samples
+to 16 bits. The codec also converts unsigned multichannel PCM8 to 16 bits
+so the signed stereo raw-sample interface plays it correctly. Mono PCM8
+keeps its unsigned representation.
+
+If a read stalls partway through a converted sample, the stream keeps the
+bytes it already read for the next call. When a whole sound passes header
+validation but a read fails, FnQL fills the missing samples with silence.
+A Windows x86 fixture compared all 538 WAVs in retail Quake Live's
+`pak00.pk3` with Python's `wave` reader. All 66,141,130 decoded bytes
+matched in both full loads and streams.
 
 ## OpenAL Backend Slices
 

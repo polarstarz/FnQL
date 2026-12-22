@@ -1025,6 +1025,14 @@ custom_target('fnql-web.pak',
 )
 
 if get_option('audio-tests')
+  wav_codec_tests = executable('fnql_wav_codec_tests',
+    ['tests/audio/wav_codec_tests.cpp', 'code/client/audio/codecs/snd_codec_wav.cpp'],
+    dependencies: client_deps,
+    include_directories: include_dirs,
+    cpp_args: common_cpp_args,
+  )
+  test('fnql_wav_codec', wav_codec_tests)
+
   audio_zone_tests = executable('fnql_audio_zone_tests',
     'tests/audio/audiozone_runtime_tests.cpp',
     include_directories: include_directories('code/client/audio/shared'),
@@ -1195,6 +1203,17 @@ bmp_loader_tests = executable('fnql_bmp_loader_tests',
 )
 test('fnql_bmp_loader', bmp_loader_tests)
 
+tga_pcx_loader_tests = executable('fnql_tga_pcx_loader_tests',
+  [
+    'tests/tga_pcx_loader_tests.c',
+    'code/renderercommon/tr_image_tga.c',
+    'code/renderercommon/tr_image_pcx.c',
+  ],
+  include_directories: include_directories('code/qcommon', 'code/renderercommon'),
+  c_args: common_c_args,
+)
+test('fnql_tga_pcx_loader', tga_pcx_loader_tests)
+
 huffman_decoder_tests = executable('fnql_huffman_decoder_tests',
   [
     'tests/huffman_decoder_tests.c',
@@ -1218,6 +1237,21 @@ filesystem_write_bounds_tests = executable('fnql_filesystem_write_bounds_tests',
   c_args: common_c_args,
 )
 test('fnql_filesystem_write_bounds', filesystem_write_bounds_tests)
+
+filesystem_listing_tests = executable('fnql_filesystem_listing_tests',
+  'tests/filesystem_listing_tests.c',
+  include_directories: include_directories('code/qcommon'),
+  c_args: common_c_args,
+)
+test('fnql_filesystem_listing', filesystem_listing_tests)
+
+unzip_tests = executable('fnql_unzip_tests',
+  ['tests/unzip_tests.c', 'code/qcommon/unzip.c'],
+  c_args: common_c_args,
+)
+test('fnql_unzip', unzip_tests,
+  args: [join_paths(meson.current_build_dir(), 'unzip-test.pk3')],
+)
 
 cvar_integer_tests = executable('fnql_cvar_integer_tests',
   'tests/cvar_integer_tests.c',

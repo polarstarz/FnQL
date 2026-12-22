@@ -44,44 +44,130 @@ static unsigned short R_TGAReadLittleShort( const byte *data )
 	return (unsigned short)( data[0] | ( data[1] << 8 ) );
 }
 
-void R_LoadTGA ( const char *name, byte **pic, int *width, int *height)
+/* A legal packet can span several rows. Check the entire packet stream
+ * before allocating its output. The minimum compressed size alone cannot
+ * rule out a short raw packet or an incomplete run near the end. */
+static qboolean R_TGAValidPackets( const byte *src, const byte *end, unsigned remaining, unsigned channels )
 {
-	unsigned	columns, rows, numPixels;
-	byte	*pixbuf;
-	int		row, column;
-	byte	*buf_p;
-	byte	*end;
-	union {
-		byte *b;
-		void *v;
-	} buffer;
-	TargaHeader	targa_header;
-	byte		*targa_rgba;
+	while ( remaining ) {
+		unsigned header, count, bytes;
+		if ( src == end ) {
+			return qfalse;
+		}
+		header = *src++;
+		count = 1 + ( header & 127 );
+		bytes = ( header & 128 ) ? channels : count * channels;
+		if ( count > remaining || bytes > (size_t)( end - src ) ) {
+			return qfalse;
+		}
+		src += bytes;
+		remaining -= count;
+	}
+	return qtrue;
+}
+
+static void R_TGAExpand( byte *dst, const byte *src, unsigned count, unsigned channels )
+{
+	switch ( channels ) {
+	case 1:
+		for ( ; count; --count, dst += 4, ++src ) {
+			dst[0] = dst[1] = dst[2] = src[0];
+			dst[3] = 255;
+		}
+		break;
+	case 3:
+		for ( ; count; --count, dst += 4, src += 3 ) {
+			dst[0] = src[2];
+			dst[1] = src[1];
+			dst[2] = src[0];
+			dst[3] = 255;
+		}
+		break;
+	case 4:
+		for ( ; count; --count, dst += 4, src += 4 ) {
+			dst[0] = src[2];
+			dst[1] = src[1];
+			dst[2] = src[0];
+			dst[3] = src[3];
+		}
+		break;
+	}
+}
+
+static void R_TGADecodePackets( byte *dst, const byte *src, unsigned columns, unsigned rows, unsigned channels )
+{
+	unsigned count = 0, repeat = 0;
+	byte color[4];
+
+	while ( rows ) {
+		byte *pixel = dst + ( --rows * columns * 4 );
+		unsigned space = columns;
+
+		while ( space ) {
+			unsigned span;
+			if ( !count ) {
+				const unsigned header = *src++;
+				count = 1 + ( header & 127 );
+				repeat = header & 128;
+				if ( repeat ) {
+					R_TGAExpand( color, src, 1, channels );
+					src += channels;
+				}
+			}
+			span = count < space ? count : space;
+			if ( repeat ) {
+				unsigned i;
+				for ( i = 0; i < span; ++i ) {
+					Com_Memcpy( pixel + i * 4, color, 4 );
+				}
+			} else {
+				R_TGAExpand( pixel, src, span, channels );
+				src += span * channels;
+			}
+			pixel += span * 4;
+			count -= span;
+			space -= span;
+		}
+	}
+}
+
+void R_LoadTGA( const char *name, byte **pic, int *width, int *height )
+{
+	unsigned columns, rows, channels, numPixels;
+	const byte *buf_p, *end;
+	void *file = NULL;
+	TargaHeader targa_header;
+	byte *targa_rgba;
 	int length;
 
+#define TGA_ERROR( ... ) do { \
+		ri.FS_FreeFile( file ); \
+		ri.Error( ERR_DROP, __VA_ARGS__ ); \
+		return; \
+	} while ( 0 )
+
 	*pic = NULL;
-
-	if(width)
+	if ( width ) {
 		*width = 0;
-	if(height)
+	}
+	if ( height ) {
 		*height = 0;
+	}
 
-	//
-	// load the file
-	//
-	length = ri.FS_ReadFile ( ( char * ) name, &buffer.v);
-	if (!buffer.b || length < 0) {
+	length = ri.FS_ReadFile( name, &file );
+	if ( !file ) {
 		return;
 	}
-
-	if(length < 18)
-	{
-		ri.Error( ERR_DROP, "LoadTGA: header too short (%s)", name );
+	if ( length < 0 ) {
+		ri.FS_FreeFile( file );
+		return;
+	}
+	if ( length < 18 ) {
+		TGA_ERROR( "LoadTGA: header too short (%s)", name );
 	}
 
-	buf_p = buffer.b;
-	end = buffer.b + length;
-
+	buf_p = (const byte *)file;
+	end = buf_p + length;
 	targa_header.id_length = buf_p[0];
 	targa_header.colormap_type = buf_p[1];
 	targa_header.image_type = buf_p[2];
@@ -97,239 +183,76 @@ void R_LoadTGA ( const char *name, byte **pic, int *width, int *height)
 
 	buf_p += 18;
 
-	if (targa_header.image_type!=2
-		&& targa_header.image_type!=10
-		&& targa_header.image_type != 3 )
-	{
-		ri.Error (ERR_DROP, "LoadTGA: Only type 2 (RGB), 3 (gray), and 10 (RGB) TGA images supported");
+	if ( targa_header.image_type != 2 && targa_header.image_type != 10 && targa_header.image_type != 3 ) {
+		TGA_ERROR( "LoadTGA: Only type 2 (RGB), 3 (gray), and 10 (RGB) TGA images supported (%s)", name );
+	}
+	if ( targa_header.colormap_type != 0 ) {
+		TGA_ERROR( "LoadTGA: colormaps not supported (%s)", name );
 	}
 
-	if ( targa_header.colormap_type != 0 )
-	{
-		ri.Error( ERR_DROP, "LoadTGA: colormaps not supported" );
-	}
-
-	if ( ( targa_header.pixel_size != 32 && targa_header.pixel_size != 24 ) && targa_header.image_type != 3 )
-	{
-		ri.Error (ERR_DROP, "LoadTGA: Only 32 or 24 bit images supported (no colormaps)");
+	if ( targa_header.pixel_size != 32 && targa_header.pixel_size != 24 &&
+		!( targa_header.image_type == 3 && targa_header.pixel_size == 8 ) ) {
+		TGA_ERROR( "LoadTGA: illegal pixel_size '%d' in file '%s'", targa_header.pixel_size, name );
 	}
 
 	columns = targa_header.width;
 	rows = targa_header.height;
-	numPixels = columns * rows * 4;
-
-	if(!columns || !rows || numPixels > 0x7FFFFFFF || numPixels / columns / 4 != rows)
-	{
-		ri.Error (ERR_DROP, "LoadTGA: %s has an invalid image size", name);
+	channels = targa_header.pixel_size / 8;
+	if ( end - buf_p < targa_header.id_length ) {
+		TGA_ERROR( "LoadTGA: header too short (%s)", name );
 	}
+	buf_p += targa_header.id_length;
 
-
-	if (targa_header.id_length != 0)
-	{
-		if (buf_p + targa_header.id_length > end)
-			ri.Error( ERR_DROP, "LoadTGA: header too short (%s)", name );
-
-		buf_p += targa_header.id_length;  // skip TARGA image comment
-	}
-
-	// The pixel data has to be there before the image is allocated: the
-	// header alone can ask for two gigabytes.  The byte count is formed in
-	// 64 bits; in 32 it wraps for a large image and a file holding only a
-	// header passed as complete, after which the copy ran off its end.
+	/* ri.Malloc accepts a signed byte count. Check both the expanded and
+	 * on-disk sizes in wide arithmetic before narrowing or allocating. */
 	{
 		const uint64_t pixels = (uint64_t)columns * rows;
 		const uint64_t available = (uint64_t)( end - buf_p );
 		uint64_t needed;
-
+		if ( !pixels || pixels > INT_MAX / 4 ) {
+			TGA_ERROR( "LoadTGA: %s has an invalid image size", name );
+		}
+		numPixels = (unsigned)( pixels * 4 );
 		if ( targa_header.image_type == 10 ) {
-			// run-length data: a packet of 1 + pixel bytes yields at most 128 pixels
-			needed = ( ( pixels + 127 ) / 128 ) * ( 1 + targa_header.pixel_size / 8 );
+			needed = ( ( pixels + 127 ) / 128 ) * ( 1 + channels );
 		} else {
-			needed = pixels * ( targa_header.pixel_size / 8 );
+			needed = pixels * channels;
 		}
 		if ( needed > available ) {
-			ri.FS_FreeFile( buffer.v );
-			ri.Error( ERR_DROP, "LoadTGA: file truncated (%s)", name );
+			TGA_ERROR( "LoadTGA: file truncated (%s)", name );
+		}
+		if ( targa_header.image_type == 10 && !R_TGAValidPackets( buf_p, end, (unsigned)pixels, channels ) ) {
+			TGA_ERROR( "LoadTGA: invalid or truncated RLE packet (%s)", name );
 		}
 	}
 
 	targa_rgba = ri.Malloc (numPixels);
-
-	if ( targa_header.image_type == 2 || targa_header.image_type == 3 )
-	{
-		// Uncompressed RGB or gray scale image
-		switch ( targa_header.pixel_size ) {
-			case 8:
-				for ( row = rows - 1; row >= 0; row-- )	{
-					pixbuf = targa_rgba + row * columns * 4;
-					for ( column = 0; column < columns; column++ ) {
-						byte red, green, blue;
-						red = green = blue = *buf_p++;
-						*pixbuf++ = red;
-						*pixbuf++ = green;
-						*pixbuf++ = blue;
-						*pixbuf++ = 255;
-					}
-				}
-				break;
-			case 24:
-				for ( row = rows - 1; row >= 0; row-- ) {
-					pixbuf = targa_rgba + row * columns * 4;
-					for ( column = 0; column < columns; column++ ) {
-						byte red, green, blue;
-						blue = *buf_p++;
-						green = *buf_p++;
-						red = *buf_p++;
-						*pixbuf++ = red;
-						*pixbuf++ = green;
-						*pixbuf++ = blue;
-						*pixbuf++ = 255;
-					}
-				}
-				break;
-			case 32:
-				for ( row = rows - 1; row >= 0; row-- ) {
-					pixbuf = targa_rgba + row * columns * 4;
-					for ( column = 0; column < columns; column++ ) {
-						byte red, green, blue, alpha;
-						blue = *buf_p++;
-						green = *buf_p++;
-						red = *buf_p++;
-						alpha = *buf_p++;
-						*pixbuf++ = red;
-						*pixbuf++ = green;
-						*pixbuf++ = blue;
-						*pixbuf++ = alpha;
-					}
-				}
-				break;
-			default:
-				ri.Error( ERR_DROP, "LoadTGA: illegal pixel_size '%d' in file '%s'", targa_header.pixel_size, name );
-				break;
-		}
+	if ( !targa_rgba ) {
+		TGA_ERROR( "LoadTGA: allocation failed (%s)", name );
 	}
-	else if (targa_header.image_type==10) {   // Runlength encoded RGB images
-		unsigned char red,green,blue,alphabyte,packetHeader,packetSize,j;
+#undef TGA_ERROR
 
-		for(row=rows-1; row>=0; row--) {
-			pixbuf = targa_rgba + row*columns*4;
-			for(column=0; column<columns; ) {
-				if(buf_p + 1 > end)
-					ri.Error (ERR_DROP, "LoadTGA: file truncated (%s)", name);
-				packetHeader= *buf_p++;
-				packetSize = 1 + (packetHeader & 0x7f);
-				if (packetHeader & 0x80) {        // run-length packet
-					if(buf_p + targa_header.pixel_size/8 > end)
-						ri.Error (ERR_DROP, "LoadTGA: file truncated (%s)", name);
-					switch (targa_header.pixel_size) {
-						case 24:
-								blue = *buf_p++;
-								green = *buf_p++;
-								red = *buf_p++;
-								alphabyte = 255;
-								break;
-						case 32:
-								blue = *buf_p++;
-								green = *buf_p++;
-								red = *buf_p++;
-								alphabyte = *buf_p++;
-								break;
-						default:
-							ri.Error( ERR_DROP, "LoadTGA: illegal pixel_size '%d' in file '%s'", targa_header.pixel_size, name );
-							red = green = blue = alphabyte = 0; // silence compiler warning
-							break;
-					}
+	if ( targa_header.image_type == 10 ) {
+		R_TGADecodePackets( targa_rgba, buf_p, columns, rows, channels );
+	} else {
+		unsigned row;
 
-					for(j=0;j<packetSize;j++) {
-						*pixbuf++=red;
-						*pixbuf++=green;
-						*pixbuf++=blue;
-						*pixbuf++=alphabyte;
-						column++;
-						if ((unsigned int)column==columns) { // run spans across rows
-							column=0;
-							if (row>0)
-								row--;
-							else
-								goto breakOut;
-							pixbuf = targa_rgba + row*columns*4;
-						}
-					}
-				}
-				else {                            // non run-length packet
-
-					if(buf_p + targa_header.pixel_size/8*packetSize > end)
-						ri.Error (ERR_DROP, "LoadTGA: file truncated (%s)", name);
-					for(j=0;j<packetSize;j++) {
-						switch (targa_header.pixel_size) {
-							case 24:
-									blue = *buf_p++;
-									green = *buf_p++;
-									red = *buf_p++;
-									*pixbuf++ = red;
-									*pixbuf++ = green;
-									*pixbuf++ = blue;
-									*pixbuf++ = 255;
-									break;
-							case 32:
-									blue = *buf_p++;
-									green = *buf_p++;
-									red = *buf_p++;
-									alphabyte = *buf_p++;
-									*pixbuf++ = red;
-									*pixbuf++ = green;
-									*pixbuf++ = blue;
-									*pixbuf++ = alphabyte;
-									break;
-							default:
-								ri.Error( ERR_DROP, "LoadTGA: illegal pixel_size '%d' in file '%s'", targa_header.pixel_size, name );
-								break;
-						}
-						column++;
-						if ((unsigned int)column==columns) { // pixel packet run spans across rows
-							column=0;
-							if (row>0)
-								row--;
-							else
-								goto breakOut;
-							pixbuf = targa_rgba + row*columns*4;
-						}
-					}
-				}
-			}
-			breakOut:;
+		for ( row = 0; row < rows; ++row ) {
+			const unsigned dest = rows - 1 - row;
+			R_TGAExpand( targa_rgba + dest * columns * 4, buf_p, columns, channels );
+			buf_p += columns * channels;
 		}
 	}
 
-#if 0
-  // TTimo: this is the chunk of code to ensure a behavior that meets TGA specs
-  // bit 5 set => top-down
-  if (targa_header.attributes & 0x20) {
-    unsigned char *flip = (unsigned char*)malloc (columns*4);
-    unsigned char *src, *dst;
-
-    for (row = 0; row < rows/2; row++) {
-      src = targa_rgba + row * 4 * columns;
-      dst = targa_rgba + (rows - row - 1) * 4 * columns;
-
-      memcpy (flip, src, columns*4);
-      memcpy (src, dst, columns*4);
-      memcpy (dst, flip, columns*4);
-    }
-    free (flip);
-  }
-#endif
-  // instead we just print a warning
-  if (targa_header.attributes & 0x20) {
-    ri.Printf( PRINT_WARNING, "WARNING: '%s' TGA file header declares top-down image, ignoring\n", name);
-  }
-
-  if (width)
-	  *width = columns;
-  if (height)
-	  *height = rows;
-
-  *pic = targa_rgba;
-
-  ri.FS_FreeFile (buffer.v);
+	if ( targa_header.attributes & 0x20 ) {
+		ri.Printf( PRINT_WARNING, "WARNING: '%s' TGA file header declares top-down image, ignoring\n", name );
+	}
+	ri.FS_FreeFile( file );
+	if ( width ) {
+		*width = columns;
+	}
+	if ( height ) {
+		*height = rows;
+	}
+	*pic = targa_rgba;
 }

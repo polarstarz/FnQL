@@ -5,7 +5,8 @@ Dedicated Server (QLDS, app 349090, build 1168250) produced the same
 [binary inventory](QLDS_EVIDENCE.json). Each server's `baseq3/bin.pk3`
 matched the desktop game's archive byte for byte. This first
 [D0 check](DEDICATED_SERVER_REPLACEMENT.md#d0-qlds-evidence) covers the
-files on disk. Server startup, Steam authentication and play remain open.
+files on disk. See the later [live session checks](STEAM_INTEROP.md) for
+startup, authentication and pure play.
 
 ## Reproduce the comparison
 

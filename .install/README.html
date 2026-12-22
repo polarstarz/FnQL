@@ -576,7 +576,7 @@ stroke-dasharray="5 98.67" transform="rotate(-1.1)"/>
             <li>From that folder run <code>./fnql.ded +set fs_steampath "$PWD" +set sv_serverType 2 +set dedicated 2 +map campgrounds ffa</code>. <code>sv_serverType 2</code> (Internet) or <code>1</code> (LAN) is required: as on a retail server, the default <code>0</code> (Offline) ignores every remote player.</li>
           </ol>
           <p class="note">Keep the two FnQL package sidecars and renderer modules beside the binaries.</p>
-          <p class="note">The Linux server has no Steam integration yet: it is not listed in Steam's server browser, does not check Steam tickets and does not download Workshop content unattended, so players connect by address. Retail clients have been validated joining FnQL servers on Windows hosts, where the Steam provider runs Steam's game-server side (<code>fnql.exe +set sv_serverType 2 +set dedicated 2</code>).</p>
+          <p class="note">Connect by address. The Linux download has no Steam provider. Checking Steam tickets requires a separate private provider. With it, both i686 and AMD64 servers accepted the original Windows client in local tests. Public listing and unattended Workshop downloads still need testing. On Windows, you can host with <code>fnql.exe +set sv_serverType 2 +set dedicated 2</code>.</p>
         </article>
       </div>
       <p class="note">FnQL discovers conventional Steam libraries on each supported OS; for a custom library use <code>+set fs_steampath "&lt;Quake Live folder&gt;"</code>. Optional Steam and WebUI services fail safely when unavailable.</p>
@@ -600,7 +600,7 @@ stroke-dasharray="5 98.67" transform="rotate(-1.1)"/>
         <li>The Windows package contains FnQL's open-source engine, its WebUI overlay, the FnQL-game modules and the compiled, closed-source Steam provider (<code>fnql_steam.dll</code>), which talks to the <code>steam_api.dll</code> from your own install. The Linux package contains only redistributable FnQL components and the FnQL-game modules.</li>
         <li>No package includes Valve's <code>steam_api.dll</code> or any retail game content.</li>
         <li>The FnQL-game modules combine FnQL-game's own code (GPLv2 or later) with baseq3a baseline code under id Software's Quake III Arena game-source license: see <code>docs/fnql/FNQL_GAME_BINARY_NOTICE.txt</code> and <code>docs/fnql-game/</code>.</li>
-        <li>Releases ship only the x86 packages. FnQL also builds from source for x86_64 on Windows and Linux, and its dedicated server for Linux aarch64, armv7l, ppc64le and ppc64; those builds have no Steam integration, WebUI or retail modules yet and run the FnQL-game modules. There is no macOS build, because retail ships no macOS game, client, UI or QVM modules.</li>
+        <li>Releases ship Windows x86 and Linux i686 packages. You can also build x86_64 on Windows and Linux. Native Linux clients support local play with FnQL-game. Signed-in Linux play on stock servers still needs testing. Linux dedicated builds for aarch64, armv7l, ppc64le and ppc64 use FnQL-game. There is no macOS build.</li>
       </ul>
     </section>
 

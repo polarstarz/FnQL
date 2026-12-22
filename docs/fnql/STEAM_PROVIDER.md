@@ -405,10 +405,12 @@ install folders, account data, or retail assets are recorded in this document
 or repository.
 
 The [Linux QLDS inventory](QLDS_EVIDENCE.md) records the initial build.
-With private provider 0.3.4 the [Linux server check](LINUX_SERVER.md)
-confirms the mapped Steam libraries, anonymous login and connected callback
-on i686 and AMD64. A real client's ticket still needs validation. The
-published Win32 provider pin is unchanged.
+Private provider 0.3.4 passed the [anonymous login check](LINUX_SERVER.md)
+on i686 and AMD64. With 0.3.5 both servers also validated real Steam
+tickets from the installed Win32 retail game, kept the session through a
+map change and released it on disconnect. The [session record](STEAM_INTEROP.md)
+covers the reverse trip to stock QLDS and the limits of the Linux client
+checks. The published Win32 provider pin is unchanged.
 
 ## Implemented service surface
 
@@ -585,26 +587,36 @@ completion for the same generation. Failed or stale completions retain newer
 changes for retry. Match reports are strictly validated and can be published to
 the optional ZMQ sink independently of provider availability.
 
-Authentication is asynchronous as well. A successful `BeginAuthSession` only
-accepts a ticket for validation; the client remains unverified until the
-provider forwards Steam's matching `ValidateAuthTicketResponse_t`. Rejections
-drop the client and responses that never arrive hit a bounded server timeout.
-An FnQL protocol-91 client sends its provider ticket in the retail-observed
-binary challenge layout: the out-of-band marker and `getchallenge ` command,
-followed immediately by a little-endian 64-bit SteamID and the opaque session
-ticket. There is no FnQL marker or client nonce in this retail wire form. A
-bare `challengeResponse` is classified from the recorded request mode as
-protocol 91, and the raw ticket bytes are erased once that response is accepted.
-The provider ticket handle remains live until disconnect so asynchronous
-server validation cannot be invalidated prematurely.
+### Session tickets
 
-When identity or ticket acquisition is unavailable, FnQL sends retail's bare
-text `getchallenge` fallback. It still negotiates protocol 91 from the request
-mode and proceeds if the server permits unauthenticated clients; a server that
-requires Steam remains authoritative and its refusal is displayed unchanged.
-FnQL never fabricates a SteamID, ticket, or successful authorization. The
-server retains its parser for the older marked FnQL extension so older FnQL
-clients do not regress, but new clients use the retail packet shape.
+Provider 0.3.5 adds the optional `FNQL_STEAM_EVENT_CLIENT_TICKET_RESULT`
+event. Its subject is the outstanding local ticket handle and its value
+is Steam's numeric issuance result. The client ignores retired handles,
+cancels unusable tickets and checks that the same account is still signed
+in before retransmitting. Older providers can still supply a ticket but
+cannot satisfy the new issuance check.
+
+On a server requesting `sv_steamSecure 1` with `sv_vac 1`, external
+protocol-91 admission requires a logged-on GameServer. The engine checks
+that role before replacing a slot. A successful `BeginAuthSession` queues
+validation. Clients can load and negotiate pure checksums while waiting,
+but enter active play only after Steam returns a matching successful
+`ValidateAuthTicketResponse_t` with response zero. A refusal or revocation
+drops the client. A missing callback hits the ten-second timeout.
+`steam_ticket_status` reports the client's view. `steam_auth_status` reports
+the server's view by slot. Neither command prints ticket data or Steam IDs.
+
+The FnQL client uses the retail protocol-91 challenge format. The
+out-of-band marker and `getchallenge ` command precede a little-endian
+64-bit SteamID and the opaque ticket. The client recognizes a bare
+`challengeResponse` from the request mode. Once it accepts the response,
+it erases the ticket bytes and keeps the handle until disconnect.
+
+Without an identity or ticket, the client sends the retail text
+`getchallenge` request and still negotiates protocol 91. The server
+decides whether to admit the player. The client displays any refusal
+unchanged and never fabricates an ID, ticket or authorization. The
+server can still read the marked extension sent by older FnQL clients.
 
 The live Windows-x86 validation on 2026-07-17 loaded provider 0.3.0 with all
 25 Win32 capabilities, sent the legitimate account's session ticket to retail

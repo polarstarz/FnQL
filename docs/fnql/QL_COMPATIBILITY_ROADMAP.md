@@ -465,24 +465,24 @@ with its own binaries. The [server plan](DEDICATED_SERVER_REPLACEMENT.md)
 defines the D milestones. The [module contract](GAME_MODULES.md) explains
 which packages a pure server accepts.
 
-The [22 December server checks](LINUX_SERVER.md) cover anonymous Steam
-login with retail qagame on i686 and AMD64. The Windows retail client
-reached UI loading without a recorded connection attempt. In the other
-direction, stock QLDS rejected the Linux client because it had no Steam
-ticket. The pure check never ran. Both directions still need a real play session.
+The [22 December Steam sessions](STEAM_INTEROP.md) verified pure play
+between the Win32 retail client and both Linux x86 hosts, and between
+Win32 FnQL and both stock QLDS builds. The signed-out Linux clients
+received the stock missing-ticket refusal before the pure check. Native
+Linux client admission on stock QLDS remains open.
 
 | ID | Work and acceptance criteria |
 | --- | --- |
 | QLINUX-01 | **In progress.** Inventory the Linux QLDS depot and compare it with the desktop install (D0). [The first measurements](QLDS_EVIDENCE.md) cover ELF identities, package hashes, imports and provider build gaps. Finish the startup, service and operator evidence in D0. |
-| QLINUX-02 | **In progress. Steam on AMD64 and i686 (D3).** Provider 0.3.4 passes ABI tests, real anonymous GameServer login and negative loader checks. The live probe checks all three mapped libraries. Verify live ticket decisions, account login, stats and the GCC retail match document reader before closing D3. Keep the provider private and distribution binary-only. |
-| QLINUX-03 | **Retail clients on Linux hosts (D3–D4).** Demonstrate Steam listing, direct connect, real ticket admission, pure play, unattended Workshop, map changes, reconnects and clean shutdown on each host. Compare A2S, ZMQ, Steam rules and stats against QLDS. Test retail qagame and FnQL-game separately. |
+| QLINUX-02 | **In progress. Steam on AMD64 and i686 (D3).** Private provider 0.3.5 passed live anonymous login, ticket validation, reconnect and release with both game providers. Missing tickets and unavailable secure authentication were refused. Verify operator account login, VAC enforcement, stats and the GCC retail match document reader. Keep provider source private. |
+| QLINUX-03 | **In progress. Retail clients on Linux hosts (D3-D4).** Direct joins, pure play, map changes, reconnects and clean shutdown passed on both Linux x86 hosts with retail qagame and FnQL-game. Verify browser discovery, public listing and unattended Workshop. Compare A2S, ZMQ, Steam rules and stats against QLDS. |
 | QLINUX-04 | **ARM64 hosting.** Run bot matches and accept remote protocol-91 clients on real ARM64 hardware. Verify a legitimate native Steam GameServer runtime independently. Check target-specific module staging and archive contents before considering a release. |
 | QLINUX-05 | **In progress. Native extensions (D1, D2, D5).** The [opt-in host](SERVER_EXTENSIONS.md) runs a recorder with both game providers. Complete the command, permission, storage and scheduling contracts. Expose game-owned events through FnQL-game and verify lockstep behavior. |
 | QLINUX-06 | **On hold for licensing review.** After clearance, test the optional minqlx bridge with unmodified operator plugins, permissions, storage, reload and failure isolation. Document unsupported calls per provider and qualify ARM64 separately. |
 | QLINUX-07 | **In progress. Linux WebUI.** The [opt-in AMD64 CEF build](WEBUI_BACKEND.md#linux-amd64-offscreen-cef) rendered the retail menu, ran the script bridge and returned from a pure local match. Reload, GLx restart and fixture input tests passed. Check signed-in services, crash recovery and performance. Linux i686 still needs a browser. Win32 keeps Awesomium. |
 | QLINUX-08 | **In progress. AMD64 client.** The Xvfb run loaded the native modules and accepted the packaged cgame on a local pure map. Verify a signed-in Linux user's identity, tickets, callbacks, browser, lobbies, friends, Workshop and stats alongside the WebUI. Check demos, audio, input, renderer recovery and real sessions on each server type. |
 | QLINUX-09 | **ARM64 client feasibility.** Keep the client disabled until Project Plan step 7 permits a separate client target. Require native graphics, input, audio, module hosting, Steam and WebUI evidence on ARM64 before claiming parity. |
-| QLINUX-10 | **In progress. Linux clients on retail servers.** Cooperating hosts can advertise the actual package checksums for enabled Windows and Linux clients. The stock pure server expects the pak holding `cgamex86.dll`. Test whether it can accept an honestly reported native package. Only a successful unmodified retail session satisfies this gate. |
+| QLINUX-10 | **In progress. Linux clients on retail servers.** Stock i686 and AMD64 QLDS accepted signed-in Win32 FnQL clients. Signed-out native clients reached the Steam refusal. Test an actual Linux desktop ticket and the real native package checksum on an unmodified server. Cooperating hosts can opt into the native package. Never claim the retail cgame checksum for a different module. |
 
 Keep Steam and WebUI at their normal defaults. Use isolated headless runs
 and capture failures as well as successes. A compatibility runtime for

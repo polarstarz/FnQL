@@ -193,9 +193,10 @@ FnQL already has:
 
 The gaps that decide this plan:
 
-1. **Linux Steam qualification.** The [Linux server checks](LINUX_SERVER.md)
-   confirm anonymous GameServer login with provider 0.3.4 on AMD64 and i686.
-   Live tickets, VAC, listing and unattended Workshop still need evidence.
+1. **Linux Steam qualification.** The [Steam checks](STEAM_INTEROP.md)
+   confirm anonymous GameServer login and real retail player sessions with
+   provider 0.3.5 on AMD64 and i686. VAC enforcement, public listing,
+   operator account login and unattended Workshop still need evidence.
 2. **No retail match stats on Linux.** The reader for retail qagame's match
    documents (a VC10 JsonCpp value) exists only in the Win32 provider. With
    retail `qagamei386.so` or `qagamex64.so`, ZMQ stats, QLStats and the
@@ -363,6 +364,12 @@ Gate: each extension has lockstep scenarios on both modules. With it
 disabled, the scenarios show zero divergence from today.
 
 ### D3. Steam and stats on Linux
+
+On 22 December 2026, the installed Win32 retail client joined both Linux
+x86 servers by address with retail qagame and FnQL-game. Each server
+validated a live ticket, carried it to Blood Run and accepted a new one
+on reconnect. Both sessions ended cleanly. The [test procedure](STEAM_INTEROP.md)
+keeps browser discovery and public listing as independent checks.
 
 Owner: the Steam provider sibling and FnQL. Needs decision 2.
 

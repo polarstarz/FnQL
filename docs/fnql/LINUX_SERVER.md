@@ -2,8 +2,10 @@
 
 On 22 December 2026 we ran the dedicated servers under Ubuntu 24.04 in WSL2.
 The tests used the [SteamCMD app 349090 depot](QLDS_EVIDENCE.md), build
-1168250. The [test record](LINUX_SERVER.json) identifies the local server
-builds. The Linux provider is private. Release targets have not changed.
+1168250. The [original test record](LINUX_SERVER.json) identifies the first
+server builds. The [Steam session tests](STEAM_INTEROP.md) cover the later
+0.3.5 builds and real players. The Linux provider remains private and
+release targets have not changed.
 
 | FnQL server | Retail game and anonymous Steam login | FnQL-game bot on Campgrounds |
 | --- | --- | --- |
@@ -32,7 +34,8 @@ Campgrounds, pure mode and `sv_master 0`. The final result requires clean
 shutdown. A `ticket` value of false is expected without a player. Add
 `--bind <private-LAN-address> --require-ticket` to wait for a real client.
 The client must enter the game on the slot Steam validated and stay
-connected for at least eight seconds.
+connected for at least eight seconds. Use the [two-session check](STEAM_INTEROP.md#repeat-the-check)
+to test map changes, reconnects and ticket release with either game provider.
 
 For manual launches point `fs_steampath` at the QLDS root and
 `com_steamProvider` at the full path to `libfnql_steam.so`. Like the
@@ -82,11 +85,13 @@ rules](GAME_MODULES.md).
   to a loopback `getinfo` query. QLDS did not answer that timed probe.
   No A2S_INFO response arrived from either implementation in this unlisted
   setup. Neither result establishes public listing behavior.
-* The Windows host received a protocol-91 reply from the AMD64 server
-  over the private WSL network. The hidden retail client reached UI loading
-  but its log showed no connect attempt, even with a longer startup window.
-  The server saw no validated ticket or player entry. The harness restored
-  the saved settings. The cause remains unknown.
+* The first Windows retail run stopped at the UI. A later run used a
+  temporary home and a game config to connect, change maps and reconnect.
+  With provider 0.3.5, both i686 and AMD64 FnQL servers validated two
+  tickets each with retail qagame and two each with FnQL-game. The
+  hidden retail client entered pure play on Campgrounds and Blood Run.
+  The signed-in Win32 FnQL client also played and rejoined both stock
+  QLDS builds.
 * The i686 and AMD64 format tests identified 1,024 resources in the
   installed version 4 WebUI data pack. Browser interface, request timing
   and resource queue tests passed.
@@ -100,11 +105,11 @@ rules](GAME_MODULES.md).
   rendered the retail main menu. The staged client reloaded the page,
   restarted GLx, played a local pure Campgrounds FFA match and returned
   to the browser. No signed-in Steam avatar was available.
-* No signed-in Linux desktop Steam session was available. When the
-  default AMD64 client tried to join an unmodified QLDS server, QLDS
-  returned `No Steam auth token.` The attempt ended before package
-  verification, leaving native package acceptance untested.
+* No signed-in Linux desktop Steam session was available. Stock QLDS
+  returned `No Steam auth token.` to the native i686 and AMD64 clients.
+  The attempts ended before package verification. We still need a signed-in
+  Linux client to test whether QLDS accepts its native cgame package.
 * See the [extension host](SERVER_EXTENSIONS.md) for the initial native
   event tests. The [roadmap](QL_COMPATIBILITY_ROADMAP.md#9-native-linux-support)
-  keeps hardware, unattended Workshop, live player authentication, Linux
-  desktop Steam, WebUI and retail interoperability as separate gates.
+  tracks hardware, unattended Workshop, public listing, Linux desktop
+  Steam and the remaining WebUI and interoperability checks separately.

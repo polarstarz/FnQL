@@ -145,12 +145,13 @@ modules and WebUI.
    server, the default `0` (Offline) ignores every remote player.
    Keep the two FnQL package sidecars and renderer modules beside the binaries.
 
-The Linux server has no Steam integration yet: it does not log on to Steam,
-so it is not listed in Steam's server browser, does not check Steam tickets
-and does not download Workshop content unattended. Players connect by
-address. Retail clients have been validated joining FnQL servers on
-Windows hosts, where the Steam provider runs Steam's game-server side; a
-Windows host can run `fnql.exe +set sv_serverType 2 +set dedicated 2`.
+Connect by address. The Linux download does not include a Steam provider.
+Without one the server cannot check Steam tickets. With a separately
+supplied private provider, both i686 and AMD64 servers accepted the
+original Windows client in [local Steam tests](docs/fnql/STEAM_INTEROP.md).
+Public listing and unattended Workshop downloads still need testing.
+
+On Windows you can host with `fnql.exe +set sv_serverType 2 +set dedicated 2`.
 
 FnQL discovers conventional Steam libraries on each supported OS; for a
 custom library use `+set fs_steampath "<Quake Live folder>"`. Optional Steam
@@ -176,12 +177,12 @@ earlier FnQL release holds `vm_gameProvider "retail"`, its old default; FnQL
 moves it to the new default once, so set the provider again afterwards to
 keep the retail module.
 
-On pure servers, FnQL-game's cgame and UI run only from the FnQL-game client
-package, `baseq3/fnql_game_client.pk3`, which a pure FnQL server lists in
-`sv_fnqlClientPaks`. On any other pure server, retail ones included, FnQL
-loads the retail cgame and UI, so the client never reports a module it did
-not run. Retail clients never need the package, and an operator can stop
-offering it with `sv_fnqlClientModules 0`.
+A pure server must accept the package containing the client modules you
+run. FnQL hosts can advertise `baseq3/fnql_game_client.pk3` through
+`sv_fnqlClientPaks`. Set `sv_fnqlClientModules 0` to stop offering it.
+The Win32 client can fall back to the original cgame and UI on retail
+servers. A native Linux client has no matching retail modules and cannot
+claim their checksum.
 
 ### What's in a package
 
@@ -199,17 +200,14 @@ offering it with `sv_fnqlClientModules 0`.
 
 ### Platforms and source builds
 
-Retail Quake Live ships native Linux server modules, but its client and
-WebUI modules are Win32-only, so the native Linux client is an
-engine/platform development target rather than a retail-play path. FnQL does
-not support or build macOS: retail ships no macOS game, client, UI or QVM
-modules, and FnQL will not reconstruct them.
+Releases ship Windows x86 and Linux i686 packages. You can also build
+x86_64 on Windows and Linux. The native Linux clients run local matches
+with FnQL-game. An experimental AMD64 build can display the installed
+WebUI with offscreen CEF. Signed-in Linux play on stock servers still
+needs testing.
 
-FnQL builds for 32-bit x86 and, on Windows and Linux, x86_64; its dedicated
-server also builds for Linux aarch64, armv7l, ppc64le and ppc64. Releases
-ship only the x86 packages: the other builds have no Steam integration,
-WebUI or retail modules yet, so they are built from source and run the
-FnQL-game modules. See the [Build Guide](BUILD.md).
+The Linux dedicated server also builds for aarch64, armv7l, ppc64le and
+ppc64 with FnQL-game. There is no macOS build. See the [Build Guide](BUILD.md).
 
 ### Headless and windowless runs
 

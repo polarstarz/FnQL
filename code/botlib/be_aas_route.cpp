@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *****************************************************************************/
 
 #include <algorithm>
+#include <vector>
 
 #include "../qcommon/q_shared.h"
 #include "l_utils.h"
@@ -83,7 +84,7 @@ int numareacacheupdates;
 int numportalcacheupdates;
 #endif //ROUTING_DEBUG
 
-int routingcachesize;
+static int64_t routingcachesize;
 int max_routingcachesize;
 
 //===========================================================================
@@ -97,7 +98,7 @@ void AAS_RoutingInfo(void)
 {
 	botimport.Print(PRT_MESSAGE, "%d area cache updates\n", numareacacheupdates);
 	botimport.Print(PRT_MESSAGE, "%d portal cache updates\n", numportalcacheupdates);
-	botimport.Print(PRT_MESSAGE, "%d bytes routing cache\n", routingcachesize);
+	botimport.Print(PRT_MESSAGE, "%lld bytes routing cache\n", static_cast<long long>(routingcachesize));
 } //end of the function AAS_RoutingInfo
 #endif //ROUTING_DEBUG
 //===========================================================================
@@ -128,6 +129,14 @@ static ID_INLINE int AAS_ClusterAreaNum(int cluster, int areanum)
 		return aasworld.portals[-areacluster].clusterareanum[side];
 	} //end else
 } //end of the function AAS_ClusterAreaNum
+
+static bool AAS_AreaInCluster(int area, int cluster)
+{
+	const int owner = aasworld.areasettings[area].cluster;
+	if (owner >= 0) return owner == cluster;
+	const auto &portal = aasworld.portals[-owner];
+	return portal.frontcluster == cluster || portal.backcluster == cluster;
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -272,35 +281,34 @@ static void AAS_RemoveRoutingCacheInCluster( int clusternum )
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-static void AAS_RemoveRoutingCacheUsingArea( int areanum )
+static void AAS_ClearPortalCache()
 {
-	int i, clusternum;
-	aas_routingcache_t *cache, *nextcache;
-
-	clusternum = aasworld.areasettings[areanum].cluster;
-	if (clusternum > 0)
+	if (!aasworld.portalcache) return;
+	for (int i = 0; i < aasworld.numareas; ++i)
 	{
-		//remove all the cache in the cluster the area is in
-		AAS_RemoveRoutingCacheInCluster( clusternum );
-	} //end if
-	else
-	{
-		// if this is a portal remove all cache in both the front and back cluster
-		AAS_RemoveRoutingCacheInCluster( aasworld.portals[-clusternum].frontcluster );
-		AAS_RemoveRoutingCacheInCluster( aasworld.portals[-clusternum].backcluster );
-	} //end else
-	// remove all portal cache
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		//refresh portal cache
-		for (cache = aasworld.portalcache[i]; cache; cache = nextcache)
+		auto &head = aasworld.portalcache[i];
+		while (head)
 		{
-			nextcache = cache->next;
+			auto *cache = head;
+			head = cache->next;
 			AAS_FreeRoutingCache(cache);
-		} //end for
-		aasworld.portalcache[i] = nullptr;
-	} //end for
-} //end of the function AAS_RemoveRoutingCacheUsingArea
+		}
+	}
+}
+
+static void AAS_RemoveRoutingCacheUsingArea(int areanum)
+{
+	if (!aasworld.clusterareacache) return;
+	const int cluster = aasworld.areasettings[areanum].cluster;
+	if (cluster > 0)
+		AAS_RemoveRoutingCacheInCluster(cluster);
+	else if (cluster < 0)
+	{
+		AAS_RemoveRoutingCacheInCluster(aasworld.portals[-cluster].frontcluster);
+		AAS_RemoveRoutingCacheInCluster(aasworld.portals[-cluster].backcluster);
+	}
+	AAS_ClearPortalCache();
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -762,30 +770,11 @@ static aas_routingcache_t *AAS_AllocRoutingCache(int numtraveltimes)
 //===========================================================================
 static void AAS_FreeAllClusterAreaCache(void)
 {
-	int i, j;
-	aas_routingcache_t *cache, *nextcache;
-	aas_cluster_t *cluster;
-
-	//free all cluster cache if existing
 	if (!aasworld.clusterareacache) return;
-	//free caches
-	for (i = 0; i < aasworld.numclusters; i++)
-	{
-		cluster = &aasworld.clusters[i];
-		for (j = 0; j < cluster->numareas; j++)
-		{
-			for (cache = aasworld.clusterareacache[i][j]; cache; cache = nextcache)
-			{
-				nextcache = cache->next;
-				AAS_FreeRoutingCache(cache);
-			} //end for
-			aasworld.clusterareacache[i][j] = nullptr;
-		} //end for
-	} //end for
-	//free the cluster cache array
+	for (int i = 0; i < aasworld.numclusters; ++i) AAS_RemoveRoutingCacheInCluster(i);
 	FreeMemory(aasworld.clusterareacache);
 	aasworld.clusterareacache = nullptr;
-} //end of the function AAS_FreeAllClusterAreaCache
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -823,24 +812,11 @@ static void AAS_InitClusterAreaCache(void)
 //===========================================================================
 static void AAS_FreeAllPortalCache(void)
 {
-	int i;
-	aas_routingcache_t *cache, *nextcache;
-
-	//free all portal cache if existing
 	if (!aasworld.portalcache) return;
-	//free portal caches
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		for (cache = aasworld.portalcache[i]; cache; cache = nextcache)
-		{
-			nextcache = cache->next;
-			AAS_FreeRoutingCache(cache);
-		} //end for
-		aasworld.portalcache[i] = nullptr;
-	} //end for
+	AAS_ClearPortalCache();
 	FreeMemory(aasworld.portalcache);
 	aasworld.portalcache = nullptr;
-} //end of the function AAS_FreeAllPortalCache
+}
 //===========================================================================
 //
 // Parameter:				-
@@ -932,204 +908,251 @@ struct routecacheheader_t
 static constexpr int RCID = ('C' << 24) + ('R' << 16) + ('E' << 8) + 'M';
 static constexpr int RCVERSION = 2;
 
-//void AAS_DecompressVis(byte *in, int numareas, byte *decompressed);
-//int AAS_CompressVis(byte *vis, int numareas, byte *dest);
+// Retail 0x493420 writes a MERC v2 header followed by the x86 cache
+// records. The size is at +8, times at +60, and link indices at 64 + 2*n
+// (allocators 0x493fc2 and 0x49433c). The first four bytes hold the type
+// and padding, despite the legacy reader at 0x493670 treating them as size.
+// Always emit the x86 layout. Never save or restore process pointers.
+struct RouteRecord
+{
+	byte type;
+	byte padding[3];
+	float time;
+	int size, cluster, area;
+	vec3_t origin;
+	float startTime;
+	int flags;
+	byte unusedPointers[20];
+};
+
+static_assert(sizeof(RouteRecord) == 60 && sizeof(routecacheheader_t) == 32);
+static constexpr int routeRecordSize = 64;
+static constexpr int old64RecordSize = 88;
+
+static bool AAS_WriteCache(fileHandle_t fp, const aas_routingcache_t &cache, int &total)
+{
+	const int count = cache.type == CACHETYPE_AREA ?
+		aasworld.clusters[cache.cluster].numreachabilityareas : aasworld.numportals;
+	RouteRecord record = {};
+	record.type = cache.type;
+	record.time = cache.time;
+	record.size = routeRecordSize + 3 * count;
+	record.cluster = cache.cluster;
+	record.area = cache.areanum;
+	VectorCopy(cache.origin, record.origin);
+	record.startTime = cache.starttraveltime;
+	record.flags = cache.travelflags;
+
+	const int padding = 0;
+	if (record.size > INT_MAX - total ||
+		botimport.FS_Write(&record, sizeof(record), fp) != sizeof(record) ||
+		botimport.FS_Write(cache.traveltimes, 2 * count, fp) != 2 * count ||
+		botimport.FS_Write(&padding, sizeof(padding), fp) != sizeof(padding) ||
+		botimport.FS_Write(cache.reachabilities, count, fp) != count) return false;
+	total += record.size;
+	return true;
+}
+
+template<typename Visit>
+static bool AAS_VisitCaches(Visit visit)
+{
+	for (int i = 0; i < aasworld.numareas; ++i)
+		for (auto *cache = aasworld.portalcache[i]; cache; cache = cache->next)
+			if (!visit(*cache)) return false;
+	for (int i = 0; i < aasworld.numclusters; ++i)
+		for (int j = 0; j < aasworld.clusters[i].numareas; ++j)
+			for (auto *cache = aasworld.clusterareacache[i][j]; cache; cache = cache->next)
+				if (!visit(*cache)) return false;
+	return true;
+}
 
 void AAS_WriteRouteCache(void)
 {
-	int i, j, numportalcache, numareacache, totalsize;
-	aas_routingcache_t *cache;
-	aas_cluster_t *cluster;
-	fileHandle_t fp;
-	char filename[MAX_QPATH];
-	routecacheheader_t routecacheheader;
+	if (!aasworld.portalcache || !aasworld.clusterareacache) return;
+	routecacheheader_t header = {};
+	header.ident = RCID;
+	header.version = RCVERSION;
+	header.numareas = aasworld.numareas;
+	header.numclusters = aasworld.numclusters;
+	header.areacrc = CRC_ProcessArray(aasworld.areas, aasworld.numareas);
+	header.clustercrc = CRC_ProcessArray(aasworld.clusters, aasworld.numclusters);
+	AAS_VisitCaches([&](const aas_routingcache_t &cache) {
+		if (cache.type == CACHETYPE_PORTAL) ++header.numportalcache;
+		else ++header.numareacache;
+		return true;
+	});
 
-	numportalcache = 0;
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		for (cache = aasworld.portalcache[i]; cache; cache = cache->next)
-		{
-			numportalcache++;
-		} //end for
-	} //end for
-	numareacache = 0;
-	for (i = 0; i < aasworld.numclusters; i++)
-	{
-		cluster = &aasworld.clusters[i];
-		for (j = 0; j < cluster->numareas; j++)
-		{
-			for (cache = aasworld.clusterareacache[i][j]; cache; cache = cache->next)
-			{
-				numareacache++;
-			} //end for
-		} //end for
-	} //end for
-	// open the file for writing
-	Com_sprintf(filename, MAX_QPATH, "maps/%s.rcd", aasworld.mapname);
-	botimport.FS_FOpenFile( filename, &fp, FS_WRITE );
+	fileHandle_t fp = 0;
+	char filename[MAX_QPATH];
+	Com_sprintf(filename, sizeof(filename), "maps/%s.rcd", aasworld.mapname);
+	botimport.FS_FOpenFile(filename, &fp, FS_WRITE);
 	if (!fp)
 	{
 		AAS_Error("Unable to open file: %s\n", filename);
 		return;
-	} //end if
-	//create the header
-	routecacheheader.ident = RCID;
-	routecacheheader.version = RCVERSION;
-	routecacheheader.numareas = aasworld.numareas;
-	routecacheheader.numclusters = aasworld.numclusters;
-	routecacheheader.areacrc = CRC_ProcessArray(aasworld.areas, aasworld.numareas);
-	routecacheheader.clustercrc = CRC_ProcessArray(aasworld.clusters, aasworld.numclusters);
-	routecacheheader.numportalcache = numportalcache;
-	routecacheheader.numareacache = numareacache;
-	//write the header
-	botimport.FS_Write(&routecacheheader, sizeof(routecacheheader_t), fp);
-	//
-	totalsize = 0;
-	//write all the cache
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		for (cache = aasworld.portalcache[i]; cache; cache = cache->next)
-		{
-			botimport.FS_Write(cache, cache->size, fp);
-			totalsize += cache->size;
-		} //end for
-	} //end for
-	for (i = 0; i < aasworld.numclusters; i++)
-	{
-		cluster = &aasworld.clusters[i];
-		for (j = 0; j < cluster->numareas; j++)
-		{
-			for (cache = aasworld.clusterareacache[i][j]; cache; cache = cache->next)
-			{
-				botimport.FS_Write(cache, cache->size, fp);
-				totalsize += cache->size;
-			} //end for
-		} //end for
-	} //end for
-	// write the visareas
-	/*
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		if (!aasworld.areavisibility[i]) {
-			size = 0;
-			botimport.FS_Write(&size, sizeof(int), fp);
-			continue;
-		}
-		AAS_DecompressVis( aasworld.areavisibility[i], aasworld.numareas, aasworld.decompressedvis );
-		size = AAS_CompressVis( aasworld.decompressedvis, aasworld.numareas, aasworld.decompressedvis );
-		botimport.FS_Write(&size, sizeof(int), fp);
-		botimport.FS_Write(aasworld.decompressedvis, size, fp);
 	}
-	*/
-	//
+	int total = 0;
+	const bool ok = botimport.FS_Write(&header, sizeof(header), fp) == sizeof(header) &&
+		AAS_VisitCaches([&](const aas_routingcache_t &cache) { return AAS_WriteCache(fp, cache, total); });
 	botimport.FS_FCloseFile(fp);
+	if (!ok)
+	{
+		botimport.Print(PRT_ERROR, "Short write to route cache %s\n", filename);
+		return;
+	}
 	botimport.Print(PRT_MESSAGE, "\nroute cache written to %s\n", filename);
-	botimport.Print(PRT_MESSAGE, "written %d bytes of routing cache\n", totalsize);
-} //end of the function AAS_WriteRouteCache
-//===========================================================================
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-static aas_routingcache_t *AAS_ReadCache(fileHandle_t fp)
-{
-	int size;
-	aas_routingcache_t *cache;
+	botimport.Print(PRT_MESSAGE, "written %d bytes of routing cache\n", total);
+}
 
-	botimport.FS_Read(&size, sizeof(size), fp);
-	cache = botlib::AllocBytes<aas_routingcache_t>(size);
-	cache->size = size;
-	botimport.FS_Read(reinterpret_cast<unsigned char *>(cache) + sizeof(size), size - sizeof(size), fp);
-	cache->reachabilities = reinterpret_cast<unsigned char *>(cache) + sizeof(aas_routingcache_t) - sizeof(unsigned short) +
-		(size - sizeof(aas_routingcache_t) + sizeof(unsigned short)) / 3 * 2;
-	return cache;
-} //end of the function AAS_ReadCache
-//===========================================================================
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-static int AAS_ReadRouteCache(void)
+// Cache entries store offsets into each source area's reachability list.
+// Index those limits once, using the same cluster-local numbering as routing.
+struct RouteLimits
 {
-	int i, clusterareanum;//, size;
-	fileHandle_t fp;
+	std::vector<int> first, counts;
+
+	RouteLimits()
+	{
+		int total = aasworld.numportals;
+		first.reserve(aasworld.numclusters);
+		for (int i = 0; i < aasworld.numclusters; ++i)
+		{
+			first.push_back(total);
+			total += aasworld.clusters[i].numareas;
+		}
+		counts.resize(total);
+		for (int i = 1; i < aasworld.numareas; ++i)
+		{
+			const auto &s = aasworld.areasettings[i];
+			if (s.cluster > 0)
+				counts[first[s.cluster] + s.clusterareanum] = s.numreachableareas;
+			else if (s.cluster < 0)
+			{
+				const auto &p = aasworld.portals[-s.cluster];
+				counts[-s.cluster] = s.numreachableareas;
+				counts[first[p.frontcluster] + p.clusterareanum[0]] = s.numreachableareas;
+				counts[first[p.backcluster] + p.clusterareanum[1]] = s.numreachableareas;
+			}
+		}
+	}
+};
+
+static bool AAS_ReadCache(fileHandle_t fp, int &remaining, int type, const RouteLimits &limits)
+{
+	RouteRecord record;
+	if (remaining < routeRecordSize || botimport.FS_Read(&record, sizeof(record), fp) != sizeof(record) ||
+		record.type != type || record.size < routeRecordSize || record.size > remaining ||
+		record.area <= 0 || record.area >= aasworld.numareas ||
+		record.cluster <= 0 || record.cluster >= aasworld.numclusters) return false;
+
+	if (!AAS_AreaInCluster(record.area, record.cluster)) return false;
+	const bool area = type == CACHETYPE_AREA;
+	const auto &cluster = aasworld.clusters[record.cluster];
+	const int count = area ? cluster.numreachabilityareas : aasworld.numportals;
+	const int layout = record.size - 3 * count;
+	if (layout != routeRecordSize && layout != old64RecordSize) return false;
+	if (sizeof(aas_routingcache_t) + 3 * count > static_cast<size_t>(max_routingcachesize - routingcachesize))
+		return false;
+	remaining -= record.size;
+
+	// Previous 64-bit FnQL writers used 40 bytes for pointers and 8 for
+	// trailing padding. Neither block contains routing data.
+	byte skip[20];
+	const int gap = layout == old64RecordSize ? 8 : 4;
+	if (layout == old64RecordSize && botimport.FS_Read(skip, 20, fp) != 20) return false;
+
+	const int slot = area ? AAS_ClusterAreaNum(record.cluster, record.area) : record.area;
+	if (area && (slot < 0 || slot >= cluster.numareas)) return false;
+	auto &head = area ? aasworld.clusterareacache[record.cluster][slot] : aasworld.portalcache[slot];
+	auto *cache = AAS_AllocRoutingCache(count);
+	cache->type = record.type;
+	cache->cluster = record.cluster;
+	cache->areanum = record.area;
+	cache->time = record.time;
+	VectorCopy(record.origin, cache->origin);
+	cache->starttraveltime = record.startTime;
+	cache->travelflags = record.flags;
+	cache->next = head;
+	if (head) head->prev = cache;
+	head = cache;
+	AAS_LinkCache(cache);
+
+	if (botimport.FS_Read(cache->traveltimes, 2 * count, fp) != 2 * count ||
+		botimport.FS_Read(skip, gap, fp) != gap ||
+		botimport.FS_Read(cache->reachabilities, count, fp) != count) return false;
+	const int first = area ? limits.first[record.cluster] : 0;
+	for (int i = 0; i < count; ++i)
+	{
+		const int link = cache->reachabilities[i];
+		if (link && link >= limits.counts[first + i]) return false;
+	}
+	return true;
+}
+
+static bool AAS_LoadRouteCache(fileHandle_t fp, int length, const char *filename)
+{
+	auto reject = [&](const char *reason) {
+		botimport.Print(PRT_WARNING, "Ignoring route cache %s (%s)\n", filename, reason);
+		return false;
+	};
+	routecacheheader_t header;
+	constexpr int headerSize = sizeof(header);
+	if (length < headerSize || botimport.FS_Read(&header, headerSize, fp) != headerSize)
+		return reject("short header");
+	if (header.ident != RCID) return reject("invalid file ID");
+	if (header.version != RCVERSION)
+	{
+		botimport.Print(PRT_WARNING, "Ignoring route cache %s (version %d, expected %d)\n",
+			filename, header.version, RCVERSION);
+		return false;
+	}
+	if (header.numareas != aasworld.numareas || header.numclusters != aasworld.numclusters ||
+		header.areacrc != CRC_ProcessArray(aasworld.areas, aasworld.numareas) ||
+		header.clustercrc != CRC_ProcessArray(aasworld.clusters, aasworld.numclusters))
+		return reject("area or cluster data changed");
+	int remaining = length - headerSize;
+	if (header.numportalcache < 0 || header.numareacache < 0 ||
+		header.numportalcache > remaining / routeRecordSize ||
+		header.numareacache > remaining / routeRecordSize - header.numportalcache)
+		return reject("invalid record count");
+	if (!header.numportalcache && !header.numareacache) return true;
+
+	const RouteLimits limits;
+	for (int i = 0; i < header.numportalcache + header.numareacache; ++i)
+	{
+		const int type = i < header.numportalcache ? CACHETYPE_PORTAL : CACHETYPE_AREA;
+		if (!AAS_ReadCache(fp, remaining, type, limits))
+		{
+			botimport.Print(PRT_WARNING, "Ignoring route cache %s (invalid or oversized record %d)\n",
+				filename, i + 1);
+			return false;
+		}
+	}
+	return true; // legacy visibility data, if present, is unused
+}
+
+static void AAS_ReadRouteCache()
+{
 	char filename[MAX_QPATH];
-	routecacheheader_t routecacheheader;
-	aas_routingcache_t *cache;
-
-	Com_sprintf(filename, MAX_QPATH, "maps/%s.rcd", aasworld.mapname);
-	botimport.FS_FOpenFile( filename, &fp, FS_READ );
-	if (!fp)
-	{
-		return qfalse;
-	} //end if
-	botimport.FS_Read(&routecacheheader, sizeof(routecacheheader_t), fp );
-	if (routecacheheader.ident != RCID)
-	{
-		AAS_Error("%s is not a route cache dump\n", filename);
-		return qfalse;
-	} //end if
-	if (routecacheheader.version != RCVERSION)
-	{
-		AAS_Error("route cache dump has wrong version %d, should be %d\n", routecacheheader.version, RCVERSION);
-		return qfalse;
-	} //end if
-	if (routecacheheader.numareas != aasworld.numareas)
-	{
-		//AAS_Error("route cache dump has wrong number of areas\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.numclusters != aasworld.numclusters)
-	{
-		//AAS_Error("route cache dump has wrong number of clusters\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.areacrc != CRC_ProcessArray(aasworld.areas, aasworld.numareas))
-	{
-		//AAS_Error("route cache dump area CRC incorrect\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.clustercrc != CRC_ProcessArray(aasworld.clusters, aasworld.numclusters))
-	{
-		//AAS_Error("route cache dump cluster CRC incorrect\n");
-		return qfalse;
-	} //end if
-	//read all the portal cache
-	for (i = 0; i < routecacheheader.numportalcache; i++)
-	{
-		cache = AAS_ReadCache(fp);
-		cache->next = aasworld.portalcache[cache->areanum];
-		cache->prev = nullptr;
-		if (aasworld.portalcache[cache->areanum])
-			aasworld.portalcache[cache->areanum]->prev = cache;
-		aasworld.portalcache[cache->areanum] = cache;
-	} //end for
-	//read all the cluster area cache
-	for (i = 0; i < routecacheheader.numareacache; i++)
-	{
-		cache = AAS_ReadCache(fp);
-		clusterareanum = AAS_ClusterAreaNum(cache->cluster, cache->areanum);
-		cache->next = aasworld.clusterareacache[cache->cluster][clusterareanum];
-		cache->prev = nullptr;
-		if (aasworld.clusterareacache[cache->cluster][clusterareanum])
-			aasworld.clusterareacache[cache->cluster][clusterareanum]->prev = cache;
-		aasworld.clusterareacache[cache->cluster][clusterareanum] = cache;
-	} //end for
-	// legacy visareas are intentionally not loaded from route cache dumps
-	//
+	Com_sprintf(filename, sizeof(filename), "maps/%s.rcd", aasworld.mapname);
+	fileHandle_t fp = 0;
+	const int length = botimport.FS_FOpenFile(filename, &fp, FS_READ);
+	if (!fp) return;
+	const bool ok = AAS_LoadRouteCache(fp, length, filename);
 	botimport.FS_FCloseFile(fp);
-	return qtrue;
-} //end of the function AAS_ReadRouteCache
+	if (!ok)
+	{
+		// This optional cache is read only at init. Discard every partial
+		// entry and let normal route queries rebuild the cache on demand.
+		for (int i = 0; i < aasworld.numclusters; ++i) AAS_RemoveRoutingCacheInCluster(i);
+		AAS_ClearPortalCache();
+	}
+}
 //===========================================================================
 //
 // Parameter:			-
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-static constexpr int MAX_REACHABILITYPASSAREAS = 32;
-
 static void AAS_InitReachabilityAreas(void)
 {
 	int i, j, numareas, areas[MAX_REACHABILITYPASSAREAS];
@@ -1226,7 +1249,8 @@ void AAS_InitRouting(void)
 #endif //ROUTING_DEBUG
 	//
 	routingcachesize = 0;
-	max_routingcachesize = 1024 * (int) LibVarValue("max_routingcache", "12288");
+	const float limitKB = LibVarValue("max_routingcache", "12288");
+	max_routingcachesize = limitKB <= INT_MAX / 1024 ? 1024 * static_cast<int>(limitKB) : INT_MAX;
 	// read any routing cache if available
 	AAS_ReadRouteCache();
 } //end of the function AAS_InitRouting
@@ -1275,10 +1299,9 @@ void AAS_FreeRoutingCaches(void)
 //===========================================================================
 static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 {
-	int i, nextareanum, cluster, badtravelflags, clusterareanum, linknum;
+	int i, nextareanum, badtravelflags, clusterareanum, linknum;
 	int numreachabilityareas;
 	unsigned short int t;
-	unsigned short int startareatraveltimes[128] = {}; //NOTE: not more than 128 reachabilities per area allowed
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
 	aas_reachability_t *reach;
 	const aas_reversedreachability_t *revreach;
@@ -1301,7 +1324,9 @@ static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 	curupdate = &aasworld.areaupdate[clusterareanum];
 	curupdate->areanum = areacache->areanum;
 	//VectorCopy(areacache->origin, curupdate->start);
-	curupdate->areatraveltimes = startareatraveltimes;
+	// The initial goal has no within-area cost. The cap on outgoing links
+	// doesn't bound incoming links (retail Black Cathedral has 198).
+	curupdate->areatraveltimes = nullptr;
 	curupdate->tmptraveltime = areacache->starttraveltime;
 	//
 	areacache->traveltimes[clusterareanum] = areacache->starttraveltime;
@@ -1335,10 +1360,9 @@ static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			if (AAS_AreaContentsTravelFlags_inline(reach->areanum) & badtravelflags) continue;
 			//number of the area the reversed reachability leads to
 			nextareanum = revlink->areanum;
-			//get the cluster number of the area
-			cluster = aasworld.areasettings[nextareanum].cluster;
-			//don't leave the cluster
-			if (cluster > 0 && cluster != areacache->cluster) continue;
+			// Adjacent portals can border different pairs of clusters. On
+			// Windsong Keep, portal 33's back slot aliases area 1046 in cluster 5.
+			if (!AAS_AreaInCluster(nextareanum, areacache->cluster)) continue;
 			//get the number of the area in the cluster
 			clusterareanum = AAS_ClusterAreaNum(areacache->cluster, nextareanum);
 			if (clusterareanum >= numreachabilityareas) continue;
@@ -1346,7 +1370,7 @@ static void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			//the current area plus the travel time from the reachability
 			t = curupdate->tmptraveltime +
 						//AAS_AreaTravelTime(curupdate->areanum, curupdate->start, reach->end) +
-						curupdate->areatraveltimes[i] +
+						(curupdate->areatraveltimes ? curupdate->areatraveltimes[i] : 0) +
 							reach->traveltime;
 			//
 			if (!areacache->traveltimes[clusterareanum] ||

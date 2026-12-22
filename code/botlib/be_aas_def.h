@@ -133,6 +133,9 @@ using aas_settings_t = aas_settings_s;
 static constexpr int CACHETYPE_PORTAL = 0;
 static constexpr int CACHETYPE_AREA = 1;
 
+// Maximum number of intermediate areas recorded for one reachability.
+static constexpr int MAX_REACHABILITYPASSAREAS = 32;
+
 //routing cache
 struct aas_routingcache_s
 {

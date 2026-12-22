@@ -174,68 +174,41 @@ static void AAS_SwapAASData(void)
 	} //end for
 } //end of the function AAS_SwapAASData
 //===========================================================================
-// dump the current loaded aas file
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
+// The retail directory has 14 typed arrays. Use one ordering for validation,
+// I/O and cleanup so the on-disk stride and the in-memory count always agree.
+template<typename Visit>
+static bool AAS_VisitLumps(Visit visit)
+{
+	auto &w = aasworld;
+	return visit(AASLUMP_BBOXES, w.bboxes, w.numbboxes) &&
+		visit(AASLUMP_VERTEXES, w.vertexes, w.numvertexes) &&
+		visit(AASLUMP_PLANES, w.planes, w.numplanes) &&
+		visit(AASLUMP_EDGES, w.edges, w.numedges) &&
+		visit(AASLUMP_EDGEINDEX, w.edgeindex, w.edgeindexsize) &&
+		visit(AASLUMP_FACES, w.faces, w.numfaces) &&
+		visit(AASLUMP_FACEINDEX, w.faceindex, w.faceindexsize) &&
+		visit(AASLUMP_AREAS, w.areas, w.numareas) &&
+		visit(AASLUMP_AREASETTINGS, w.areasettings, w.numareasettings) &&
+		visit(AASLUMP_REACHABILITY, w.reachability, w.reachabilitysize) &&
+		visit(AASLUMP_NODES, w.nodes, w.numnodes) &&
+		visit(AASLUMP_PORTALS, w.portals, w.numportals) &&
+		visit(AASLUMP_PORTALINDEX, w.portalindex, w.portalindexsize) &&
+		visit(AASLUMP_CLUSTERS, w.clusters, w.numclusters);
+}
+
 void AAS_DumpAASData(void)
 {
-	aasworld.numbboxes = 0;
-	if (aasworld.bboxes) FreeMemory(aasworld.bboxes);
-	aasworld.bboxes = nullptr;
-	aasworld.numvertexes = 0;
-	if (aasworld.vertexes) FreeMemory(aasworld.vertexes);
-	aasworld.vertexes = nullptr;
-	aasworld.numplanes = 0;
-	if (aasworld.planes) FreeMemory(aasworld.planes);
-	aasworld.planes = nullptr;
-	aasworld.numedges = 0;
-	if (aasworld.edges) FreeMemory(aasworld.edges);
-	aasworld.edges = nullptr;
-	aasworld.edgeindexsize = 0;
-	if (aasworld.edgeindex) FreeMemory(aasworld.edgeindex);
-	aasworld.edgeindex = nullptr;
-	aasworld.numfaces = 0;
-	if (aasworld.faces) FreeMemory(aasworld.faces);
-	aasworld.faces = nullptr;
-	aasworld.faceindexsize = 0;
-	if (aasworld.faceindex) FreeMemory(aasworld.faceindex);
-	aasworld.faceindex = nullptr;
-	aasworld.numareas = 0;
-	if (aasworld.areas) FreeMemory(aasworld.areas);
-	aasworld.areas = nullptr;
-	aasworld.numareasettings = 0;
-	if (aasworld.areasettings) FreeMemory(aasworld.areasettings);
-	aasworld.areasettings = nullptr;
-	aasworld.reachabilitysize = 0;
-	if (aasworld.reachability) FreeMemory(aasworld.reachability);
-	aasworld.reachability = nullptr;
-	aasworld.numnodes = 0;
-	if (aasworld.nodes) FreeMemory(aasworld.nodes);
-	aasworld.nodes = nullptr;
-	aasworld.numportals = 0;
-	if (aasworld.portals) FreeMemory(aasworld.portals);
-	aasworld.portals = nullptr;
-	aasworld.numportals = 0;
-	if (aasworld.portalindex) FreeMemory(aasworld.portalindex);
-	aasworld.portalindex = nullptr;
-	aasworld.portalindexsize = 0;
-	if (aasworld.clusters) FreeMemory(aasworld.clusters);
-	aasworld.clusters = nullptr;
-	aasworld.numclusters = 0;
-	//
+	AAS_VisitLumps([](int, auto *&data, int &count) {
+		if (data) FreeMemory(data);
+		data = nullptr;
+		count = 0;
+		return true;
+	});
 	aasworld.loaded = qfalse;
 	aasworld.initialized = qfalse;
 	aasworld.savefile = qfalse;
-} //end of the function AAS_DumpAASData
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
+}
+
 #ifdef AASFILEDEBUG
 static void AAS_FileInfo(void)
 {
@@ -281,316 +254,324 @@ static void AAS_FileInfo(void)
 } //end of the function AAS_FileInfo
 #endif //AASFILEDEBUG
 //===========================================================================
-// allocate memory and read a lump of an AAS file
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-static byte *AAS_LoadAASLumpBytes(fileHandle_t fp, int offset, int length, int *lastoffset, size_t elementSize)
+static bool AAS_ValidRange(int first, int count, int total)
 {
-	byte *buf;
-	//
-	if (!length)
+	return count == 0 || (first >= 0 && count > 0 && first <= total - count);
+}
+
+static bool AAS_ValidGeometry()
+{
+	const auto &w = aasworld;
+	for (int i = 1; i < w.numedges; ++i)
+		for (int vertex : w.edges[i].v)
+			if (vertex < 0 || vertex >= w.numvertexes) return false;
+	for (int i = 0; i < w.edgeindexsize; ++i)
+		if (w.edgeindex[i] <= -w.numedges || w.edgeindex[i] >= w.numedges) return false;
+	for (int i = 1; i < w.numfaces; ++i)
 	{
-		//just alloc a dummy
-		return botlib::ClearedHunkAlloc<byte>(elementSize + 1);
-	} //end if
-	//seek to the data
-	if (offset != *lastoffset)
+		const auto &face = w.faces[i];
+		if (!AAS_ValidRange(face.firstedge, face.numedges, w.edgeindexsize) ||
+			face.planenum < 0 || face.planenum >= w.numplanes ||
+			face.frontarea < 0 || face.frontarea >= w.numareas ||
+			face.backarea < 0 || face.backarea >= w.numareas) return false;
+	}
+	for (int i = 0; i < w.faceindexsize; ++i)
+		if (w.faceindex[i] <= -w.numfaces || w.faceindex[i] >= w.numfaces) return false;
+	for (int i = 1; i < w.numareas; ++i)
+		if (!AAS_ValidRange(w.areas[i].firstface, w.areas[i].numfaces, w.faceindexsize)) return false;
+	return true;
+}
+
+// Node zero is solid, negative children are areas. The root is node one.
+// Retail nodes reference higher-numbered children, which rules out cycles
+// in one pass. A deep tree does not imply high trace stack use (Arcane
+// Citadel has 246 levels). Check other orderings with an iterative walk.
+static bool AAS_ValidTree()
+{
+	const auto &w = aasworld;
+	if (w.numnodes < 2) return false;
+	bool ordered = true;
+	for (int i = 1; i < w.numnodes; ++i)
 	{
-		botimport.Print(PRT_WARNING, "AAS file not sequentially read\n");
-		if (botimport.FS_Seek(fp, offset, FS_SEEK_SET))
+		const auto &node = w.nodes[i];
+		if (node.planenum < 0 || node.planenum >= w.numplanes) return false;
+		for (int child : node.children)
 		{
-			AAS_Error("can't seek to aas lump\n");
-			AAS_DumpAASData();
-			botimport.FS_FCloseFile(fp);
-			return nullptr;
-		} //end if
-	} //end if
-	//allocate memory
-	buf = botlib::ClearedHunkAlloc<byte>(length + 1);
-	//read the data
-	//if (length)
-	{
-		botimport.FS_Read(buf, length, fp );
-		*lastoffset += length;
-	} //end if
-	return buf;
-} //end of the function AAS_LoadAASLumpBytes
+			if (child <= -w.numareas || child >= w.numnodes) return false;
+			if (child > 0 && child <= i) ordered = false;
+		}
+	}
+	if (ordered) return true;
 
-template <typename T>
-static T *AAS_LoadAASLump(fileHandle_t fp, int offset, int length, int *lastoffset)
-{
-	return reinterpret_cast<T *>(AAS_LoadAASLumpBytes(fp, offset, length, lastoffset, sizeof(T)));
-} //end of the function AAS_LoadAASLump
-//===========================================================================
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
-static void AAS_DData(byte *data, int size)
-{
-	int i;
-
-	for (i = 0; i < size; i++)
+	struct Visit { int parent, side; };
+	Visit *visited = botlib::ClearedAlloc<Visit>(w.numnodes);
+	if (!visited) return false;
+	int current = 1;
+	visited[current].parent = -1;
+	while (current > 0)
 	{
+		auto &v = visited[current];
+		if (v.side == 2)
+		{
+			v.side = 3; // both branches complete
+			current = v.parent;
+			continue;
+		}
+		const int child = w.nodes[current].children[v.side++];
+		if (child <= 0 || visited[child].side == 3) continue;
+		if (visited[child].parent) break; // back edge to an ancestor
+		visited[child].parent = current;
+		current = child;
+	}
+	FreeMemory(visited);
+	return current == -1;
+}
+
+static bool AAS_ValidRouting()
+{
+	const auto &w = aasworld;
+	// Area zero is solid. The routing tables never assign it any links.
+	if (w.areasettings[0].numreachableareas != 0) return false;
+	// The allocator takes a signed byte count. Each link reserves a list
+	// of crossed areas and one travel time per exit from its destination.
+	if (w.reachabilitysize > INT_MAX / static_cast<int>(sizeof(int) * MAX_REACHABILITYPASSAREAS))
+		return false;
+	uint64_t bytes = w.numareas * sizeof(unsigned short **);
+	int mostExits = 0;
+	// The reversed-link pool has one slot per reachability. Validate the
+	// sum too, since individually bounded ranges could still overlap.
+	int remaining = w.reachabilitysize;
+	for (int i = 1; i < w.numareas; ++i)
+	{
+		const auto &s = w.areasettings[i];
+		if (!AAS_ValidRange(s.firstreachablearea, s.numreachableareas, w.reachabilitysize) ||
+			s.numreachableareas > remaining) return false;
+		remaining -= s.numreachableareas;
+		if (s.numreachableareas > mostExits) mostExits = s.numreachableareas;
+		if (!w.numclusters) continue; // clustering can be built at map startup
+		if (s.cluster < 0)
+		{
+			if (s.cluster <= -w.numportals || w.portals[-s.cluster].areanum != i) return false;
+		}
+		else if (s.cluster > 0)
+		{
+			if (s.cluster >= w.numclusters || s.clusterareanum < 0 ||
+				s.clusterareanum >= w.clusters[s.cluster].numareas) return false;
+		}
+		else if (s.numreachableareas) return false;
+	}
+	for (int i = 0; i < w.reachabilitysize; ++i)
+		if (w.reachability[i].areanum < 0 || w.reachability[i].areanum >= w.numareas) return false;
+
+	// AAS_CalculateAreaTravelTimes pads each row to a multiple of sizeof(long).
+	// Only unusually large graphs require counting the actual pairs of links.
+	const uint64_t links = w.reachabilitysize - remaining;
+	bytes += links * (sizeof(unsigned short *) + (sizeof(long) - 1) * sizeof(unsigned short));
+	if (bytes + links * mostExits * sizeof(unsigned short) >= INT_MAX)
+	{
+		for (int i = 1; i < w.numareas; ++i)
+		{
+			const auto &s = w.areasettings[i];
+			for (int j = 0; j < s.numreachableareas; ++j)
+			{
+				const int target = w.reachability[s.firstreachablearea + j].areanum;
+				bytes += w.areasettings[target].numreachableareas * sizeof(unsigned short);
+				if (bytes >= INT_MAX) return false;
+			}
+		}
+	}
+
+	if (!w.numclusters) return true;
+	// A portal belongs to two clusters. All other areas belong to at most one.
+	int slots = w.numareas + w.numportals;
+	for (int i = 0; i < w.numclusters; ++i)
+	{
+		const auto &c = w.clusters[i];
+		if (c.numareas < 0 || c.numareas > slots || c.numreachabilityareas < 0 ||
+			c.numreachabilityareas > c.numareas ||
+			!AAS_ValidRange(c.firstportal, c.numportals, w.portalindexsize)) return false;
+		slots -= c.numareas;
+		for (int j = 0; j < c.numportals; ++j)
+		{
+			const int index = w.portalindex[c.firstportal + j];
+			if (index <= 0 || index >= w.numportals) return false;
+			const auto &portal = w.portals[index];
+			if (portal.frontcluster != i && portal.backcluster != i) return false;
+		}
+	}
+	for (int i = 0; i < w.numportals; ++i)
+	{
+		const auto &p = w.portals[i];
+		if (p.areanum < 0 || p.areanum >= w.numareas) return false;
+		if (!i) continue;
+		if (w.areasettings[p.areanum].cluster != -i ||
+			p.frontcluster <= 0 || p.frontcluster >= w.numclusters ||
+			p.backcluster <= 0 || p.backcluster >= w.numclusters ||
+			p.clusterareanum[0] < 0 || p.clusterareanum[0] >= w.clusters[p.frontcluster].numareas ||
+			p.clusterareanum[1] < 0 || p.clusterareanum[1] >= w.clusters[p.backcluster].numareas) return false;
+	}
+	return true;
+}
+
+// Quake Live uses the version 5 directory encoding starting at byte 8.
+// Version 4 has the same layout with a plain checksum and directory.
+static void AAS_TransformHeader(aas_header_t &header)
+{
+	auto *data = reinterpret_cast<byte *>(&header) + 8;
+	for (size_t i = 0; i < sizeof(header) - 8; ++i)
 		data[i] ^= static_cast<byte>(i * 119);
-	} //end for
-} //end of the function AAS_DData
-//===========================================================================
-// load an aas file
-//
-// Parameter:			-
-// Returns:				-
-// Changes Globals:		-
-//===========================================================================
+}
+
+static int AAS_ReadFile(const char *filename, fileHandle_t fp, int fileSize)
+{
+	aas_header_t header = {};
+	constexpr int headerSize = sizeof(header);
+	if (fileSize < headerSize || botimport.FS_Read(&header, headerSize, fp) != headerSize)
+	{
+		AAS_Error("short AAS header in %s\n", filename);
+		return BLERR_CANNOTREADAASLUMP;
+	}
+	if (LittleLong(header.ident) != AASID)
+	{
+		AAS_Error("%s is not an AAS file\n", filename);
+		return BLERR_WRONGAASFILEID;
+	}
+	const int version = LittleLong(header.version);
+	if (version == AASVERSION) AAS_TransformHeader(header);
+	else if (version != AASVERSION_OLD)
+	{
+		AAS_Error("aas file %s is version %i, not %i\n", filename, version, AASVERSION);
+		return BLERR_WRONGAASFILEVERSION;
+	}
+	aasworld.bspchecksum = atoi(LibVarGetString("sv_mapChecksum"));
+	if (LittleLong(header.bspchecksum) != aasworld.bspchecksum)
+	{
+		AAS_Error("aas file %s is out of date\n", filename);
+		return BLERR_WRONGAASFILEVERSION;
+	}
+
+	// Check the complete directory before committing any map-lifetime hunk
+	// memory. Optimized retail maps have several empty geometry lumps.
+	if (!AAS_VisitLumps([&](int id, auto *data, int &count) {
+		auto &lump = header.lumps[id];
+		const int offset = lump.fileofs = LittleLong(lump.fileofs);
+		const int length = lump.filelen = LittleLong(lump.filelen);
+		constexpr int stride = sizeof(*data);
+		if (length < 0 || length % stride ||
+			(length && (offset < headerSize || offset > fileSize - length)))
+		{
+			AAS_Error("invalid lump %d in %s (offset %d, length %d)\n", id, filename, offset, length);
+			return false;
+		}
+		count = length / stride;
+		return true;
+	})) return BLERR_CANNOTREADAASLUMP;
+
+	if (aasworld.numareas < 2 || aasworld.numareas != aasworld.numareasettings ||
+		aasworld.numnodes < 2 || !aasworld.numplanes)
+	{
+		AAS_Error("incomplete AAS area or node tables in %s\n", filename);
+		return BLERR_CANNOTREADAASLUMP;
+	}
+
+	int position = headerSize;
+	if (!AAS_VisitLumps([&](int id, auto *&data, int count) {
+		const auto &lump = header.lumps[id];
+		if (count && position != lump.fileofs)
+		{
+			// Loose files return fseek's zero, PK3 files return the offset.
+			const int result = botimport.FS_Seek(fp, lump.fileofs, FS_SEEK_SET);
+			if (result != 0 && result != lump.fileofs)
+			{
+				AAS_Error("can't seek to lump %d in %s\n", id, filename);
+				return false;
+			}
+		}
+		using Element = std::remove_reference_t<decltype(*data)>;
+		data = count ? botlib::HunkAlloc<Element>(count) : botlib::ClearedHunkAlloc<Element>();
+		if (!data || (count && botimport.FS_Read(data, lump.filelen, fp) != lump.filelen))
+		{
+			AAS_Error("can't read lump %d in %s\n", id, filename);
+			return false;
+		}
+		if (count) position = lump.fileofs + lump.filelen;
+		return true;
+	})) return BLERR_CANNOTREADAASLUMP;
+
+	AAS_SwapAASData();
+	const char *problem = !AAS_ValidGeometry() ? "geometry" :
+		!AAS_ValidTree() ? "node tree" : !AAS_ValidRouting() ? "routing tables" : nullptr;
+	if (problem)
+	{
+		AAS_Error("invalid AAS %s in %s\n", problem, filename);
+		return BLERR_CANNOTREADAASLUMP;
+	}
+	return BLERR_NOERROR;
+}
+
 int AAS_LoadAASFile(const char *filename)
 {
-	fileHandle_t fp;
-	aas_header_t header;
-	int offset, length, lastoffset;
-
 	botimport.Print(PRT_MESSAGE, "trying to load %s\n", filename);
-	//dump current loaded aas file
 	AAS_DumpAASData();
-	//open the file
-	botimport.FS_FOpenFile( filename, &fp, FS_READ );
+	fileHandle_t fp = 0;
+	const int fileSize = botimport.FS_FOpenFile(filename, &fp, FS_READ);
 	if (!fp)
 	{
 		AAS_Error("can't open %s\n", filename);
 		return BLERR_CANNOTOPENAASFILE;
-	} //end if
-	//read the header
-	botimport.FS_Read(&header, sizeof(aas_header_t), fp );
-	lastoffset = sizeof(aas_header_t);
-	//check header identification
-	header.ident = LittleLong(header.ident);
-	if (header.ident != AASID)
-	{
-		AAS_Error("%s is not an AAS file\n", filename);
-		botimport.FS_FCloseFile(fp);
-		return BLERR_WRONGAASFILEID;
-	} //end if
-	//check the version
-	header.version = LittleLong(header.version);
-	//
-	if (header.version != AASVERSION_OLD && header.version != AASVERSION)
-	{
-		AAS_Error("aas file %s is version %i, not %i\n", filename, header.version, AASVERSION);
-		botimport.FS_FCloseFile(fp);
-		return BLERR_WRONGAASFILEVERSION;
-	} //end if
-	//
-	if (header.version == AASVERSION)
-	{
-		AAS_DData(reinterpret_cast<byte *>(&header) + 8, sizeof(aas_header_t) - 8);
-	} //end if
-	//
-	aasworld.bspchecksum = atoi(LibVarGetString( "sv_mapChecksum"));
-	if (LittleLong(header.bspchecksum) != aasworld.bspchecksum)
-	{
-		AAS_Error("aas file %s is out of date\n", filename);
-		botimport.FS_FCloseFile(fp);
-		return BLERR_WRONGAASFILEVERSION;
-	} //end if
-	//load the lumps:
-	//bounding boxes
-	offset = LittleLong(header.lumps[AASLUMP_BBOXES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_BBOXES].filelen);
-	aasworld.bboxes = AAS_LoadAASLump<aas_bbox_t>(fp, offset, length, &lastoffset);
-	aasworld.numbboxes = length / sizeof(aas_bbox_t);
-	if (aasworld.numbboxes && !aasworld.bboxes) return BLERR_CANNOTREADAASLUMP;
-	//vertexes
-	offset = LittleLong(header.lumps[AASLUMP_VERTEXES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_VERTEXES].filelen);
-	aasworld.vertexes = AAS_LoadAASLump<aas_vertex_t>(fp, offset, length, &lastoffset);
-	aasworld.numvertexes = length / sizeof(aas_vertex_t);
-	if (aasworld.numvertexes && !aasworld.vertexes) return BLERR_CANNOTREADAASLUMP;
-	//planes
-	offset = LittleLong(header.lumps[AASLUMP_PLANES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_PLANES].filelen);
-	aasworld.planes = AAS_LoadAASLump<aas_plane_t>(fp, offset, length, &lastoffset);
-	aasworld.numplanes = length / sizeof(aas_plane_t);
-	if (aasworld.numplanes && !aasworld.planes) return BLERR_CANNOTREADAASLUMP;
-	//edges
-	offset = LittleLong(header.lumps[AASLUMP_EDGES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_EDGES].filelen);
-	aasworld.edges = AAS_LoadAASLump<aas_edge_t>(fp, offset, length, &lastoffset);
-	aasworld.numedges = length / sizeof(aas_edge_t);
-	if (aasworld.numedges && !aasworld.edges) return BLERR_CANNOTREADAASLUMP;
-	//edgeindex
-	offset = LittleLong(header.lumps[AASLUMP_EDGEINDEX].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_EDGEINDEX].filelen);
-	aasworld.edgeindex = AAS_LoadAASLump<aas_edgeindex_t>(fp, offset, length, &lastoffset);
-	aasworld.edgeindexsize = length / sizeof(aas_edgeindex_t);
-	if (aasworld.edgeindexsize && !aasworld.edgeindex) return BLERR_CANNOTREADAASLUMP;
-	//faces
-	offset = LittleLong(header.lumps[AASLUMP_FACES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_FACES].filelen);
-	aasworld.faces = AAS_LoadAASLump<aas_face_t>(fp, offset, length, &lastoffset);
-	aasworld.numfaces = length / sizeof(aas_face_t);
-	if (aasworld.numfaces && !aasworld.faces) return BLERR_CANNOTREADAASLUMP;
-	//faceindex
-	offset = LittleLong(header.lumps[AASLUMP_FACEINDEX].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_FACEINDEX].filelen);
-	aasworld.faceindex = AAS_LoadAASLump<aas_faceindex_t>(fp, offset, length, &lastoffset);
-	aasworld.faceindexsize = length / sizeof(aas_faceindex_t);
-	if (aasworld.faceindexsize && !aasworld.faceindex) return BLERR_CANNOTREADAASLUMP;
-	//convex areas
-	offset = LittleLong(header.lumps[AASLUMP_AREAS].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_AREAS].filelen);
-	aasworld.areas = AAS_LoadAASLump<aas_area_t>(fp, offset, length, &lastoffset);
-	aasworld.numareas = length / sizeof(aas_area_t);
-	if (aasworld.numareas && !aasworld.areas) return BLERR_CANNOTREADAASLUMP;
-	//area settings
-	offset = LittleLong(header.lumps[AASLUMP_AREASETTINGS].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_AREASETTINGS].filelen);
-	aasworld.areasettings = AAS_LoadAASLump<aas_areasettings_t>(fp, offset, length, &lastoffset);
-	aasworld.numareasettings = length / sizeof(aas_areasettings_t);
-	if (aasworld.numareasettings && !aasworld.areasettings) return BLERR_CANNOTREADAASLUMP;
-	//reachability list
-	offset = LittleLong(header.lumps[AASLUMP_REACHABILITY].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_REACHABILITY].filelen);
-	aasworld.reachability = AAS_LoadAASLump<aas_reachability_t>(fp, offset, length, &lastoffset);
-	aasworld.reachabilitysize = length / sizeof(aas_reachability_t);
-	if (aasworld.reachabilitysize && !aasworld.reachability) return BLERR_CANNOTREADAASLUMP;
-	//nodes
-	offset = LittleLong(header.lumps[AASLUMP_NODES].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_NODES].filelen);
-	aasworld.nodes = AAS_LoadAASLump<aas_node_t>(fp, offset, length, &lastoffset);
-	aasworld.numnodes = length / sizeof(aas_node_t);
-	if (aasworld.numnodes && !aasworld.nodes) return BLERR_CANNOTREADAASLUMP;
-	//cluster portals
-	offset = LittleLong(header.lumps[AASLUMP_PORTALS].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_PORTALS].filelen);
-	aasworld.portals = AAS_LoadAASLump<aas_portal_t>(fp, offset, length, &lastoffset);
-	aasworld.numportals = length / sizeof(aas_portal_t);
-	if (aasworld.numportals && !aasworld.portals) return BLERR_CANNOTREADAASLUMP;
-	//cluster portal index
-	offset = LittleLong(header.lumps[AASLUMP_PORTALINDEX].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_PORTALINDEX].filelen);
-	aasworld.portalindex = AAS_LoadAASLump<aas_portalindex_t>(fp, offset, length, &lastoffset);
-	aasworld.portalindexsize = length / sizeof(aas_portalindex_t);
-	if (aasworld.portalindexsize && !aasworld.portalindex) return BLERR_CANNOTREADAASLUMP;
-	//clusters
-	offset = LittleLong(header.lumps[AASLUMP_CLUSTERS].fileofs);
-	length = LittleLong(header.lumps[AASLUMP_CLUSTERS].filelen);
-	aasworld.clusters = AAS_LoadAASLump<aas_cluster_t>(fp, offset, length, &lastoffset);
-	aasworld.numclusters = length / sizeof(aas_cluster_t);
-	if (aasworld.numclusters && !aasworld.clusters) return BLERR_CANNOTREADAASLUMP;
-	//swap everything
-	AAS_SwapAASData();
-	//aas file is loaded
-	aasworld.loaded = qtrue;
-	//close the file
+	}
+	const int result = AAS_ReadFile(filename, fp, fileSize);
 	botimport.FS_FCloseFile(fp);
-	//
+	if (result != BLERR_NOERROR)
+	{
+		AAS_DumpAASData();
+		return result;
+	}
+	aasworld.loaded = qtrue;
 #ifdef AASFILEDEBUG
 	AAS_FileInfo();
-#endif //AASFILEDEBUG
-	//
+#endif
 	return BLERR_NOERROR;
-} //end of the function AAS_LoadAASFile
-//===========================================================================
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
-static int AAS_WriteAASLump_offset;
+}
 
-static int AAS_WriteAASLump(fileHandle_t fp, aas_header_t *h, int lumpnum, const void *data, int length)
-{
-	aas_lump_t *lump;
-
-	lump = &h->lumps[lumpnum];
-	
-	lump->fileofs = LittleLong(AAS_WriteAASLump_offset);	//LittleLong(ftell(fp));
-	lump->filelen = LittleLong(length);
-
-	if (length > 0)
-	{
-		botimport.FS_Write(data, length, fp );
-	} //end if
-
-	AAS_WriteAASLump_offset += length;
-
-	return qtrue;
-} //end of the function AAS_WriteAASLump
-
-template <typename T>
-static int AAS_WriteAASLumpArray(fileHandle_t fp, aas_header_t *h, int lumpnum, const T *data, int count)
-{
-	assert(count >= 0);
-	const size_t length = sizeof(T) * static_cast<size_t>(count);
-	assert(length <= static_cast<size_t>(INT_MAX));
-	return AAS_WriteAASLump(fp, h, lumpnum, data, static_cast<int>(length));
-} //end of the function AAS_WriteAASLumpArray
-//===========================================================================
-// aas data is useless after writing to file because it is byte swapped
-//
-// Parameter:				-
-// Returns:					-
-// Changes Globals:		-
-//===========================================================================
 qboolean AAS_WriteAASFile(const char *filename)
 {
-	aas_header_t header = {};
-	fileHandle_t fp;
-
 	botimport.Print(PRT_MESSAGE, "writing %s\n", filename);
-	//swap the aas data
-	AAS_SwapAASData();
-	//initialize the file header
+	aas_header_t header = {};
 	header.ident = LittleLong(AASID);
 	header.version = LittleLong(AASVERSION);
 	header.bspchecksum = LittleLong(aasworld.bspchecksum);
-	//open a new file
-	botimport.FS_FOpenFile( filename, &fp, FS_WRITE );
+
+	// Compute the whole directory up front so a write never needs to seek.
+	int position = sizeof(header);
+	if (!AAS_VisitLumps([&](int id, const auto *data, int count) {
+		constexpr int stride = sizeof(*data);
+		if (count < 0 || (count && !data) || count > (INT_MAX - position) / stride) return false;
+		const int bytes = count * stride;
+		header.lumps[id] = {LittleLong(position), LittleLong(bytes)};
+		position += bytes;
+		return true;
+	})) return qfalse;
+	AAS_TransformHeader(header);
+
+	fileHandle_t fp = 0;
+	botimport.FS_FOpenFile(filename, &fp, FS_WRITE);
 	if (!fp)
 	{
 		botimport.Print(PRT_ERROR, "error opening %s\n", filename);
 		return qfalse;
-	} //end if
-	//write the header
-	botimport.FS_Write(&header, sizeof(aas_header_t), fp);
-	AAS_WriteAASLump_offset = sizeof(aas_header_t);
-	//add the data lumps to the file
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_BBOXES, aasworld.bboxes,
-		aasworld.numbboxes)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_VERTEXES, aasworld.vertexes,
-		aasworld.numvertexes)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_PLANES, aasworld.planes,
-		aasworld.numplanes)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_EDGES, aasworld.edges,
-		aasworld.numedges)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_EDGEINDEX, aasworld.edgeindex,
-		aasworld.edgeindexsize)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_FACES, aasworld.faces,
-		aasworld.numfaces)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_FACEINDEX, aasworld.faceindex,
-		aasworld.faceindexsize)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_AREAS, aasworld.areas,
-		aasworld.numareas)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_AREASETTINGS, aasworld.areasettings,
-		aasworld.numareasettings)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_REACHABILITY, aasworld.reachability,
-		aasworld.reachabilitysize)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_NODES, aasworld.nodes,
-		aasworld.numnodes)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_PORTALS, aasworld.portals,
-		aasworld.numportals)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_PORTALINDEX, aasworld.portalindex,
-		aasworld.portalindexsize)) return qfalse;
-	if (!AAS_WriteAASLumpArray(fp, &header, AASLUMP_CLUSTERS, aasworld.clusters,
-		aasworld.numclusters)) return qfalse;
-	//rewrite the header with the added lumps
-	botimport.FS_Seek(fp, 0, FS_SEEK_SET);
-	AAS_DData(reinterpret_cast<byte *>(&header) + 8, sizeof(aas_header_t) - 8);
-	botimport.FS_Write(&header, sizeof(aas_header_t), fp);
-	//close the file
+	}
+	bool ok = botimport.FS_Write(&header, sizeof(header), fp) == sizeof(header);
+	if (ok)
+	{
+		AAS_SwapAASData();
+		ok = AAS_VisitLumps([&](int, const auto *data, int count) {
+			const int bytes = count * static_cast<int>(sizeof(*data));
+			return !bytes || botimport.FS_Write(data, bytes, fp) == bytes;
+		});
+		// Routing continues using the live arrays, including on a short write.
+		AAS_SwapAASData();
+	}
 	botimport.FS_FCloseFile(fp);
-	return qtrue;
-} //end of the function AAS_WriteAASFile
+	return ok ? qtrue : qfalse;
+}

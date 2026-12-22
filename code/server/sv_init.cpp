@@ -1137,7 +1137,6 @@ void SV_Shutdown( const char *finalmsg ) {
 	SV_RemoveOperatorCommands();
 	SV_MasterShutdown();
 	SV_FlushAllSteamStats();
-	SV_SteamGameServerStop();
 	SV_ShutdownGameProgs();
 	Zmq_ShutdownStatsPublisher();
 	SV_InitChallenger();
@@ -1151,6 +1150,8 @@ void SV_Shutdown( const char *finalmsg ) {
 			SV_FreeClient( &client );
 		}
 	}
+	// End each ticket and close its P2P session while the GameServer is still live.
+	SV_SteamGameServerStop();
 
 	// free current level
 	SV_ClearServer();

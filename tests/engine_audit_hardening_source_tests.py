@@ -289,8 +289,8 @@ class ServerStateTests(unittest.TestCase):
         self.assertEqual(connect.count("if ( reconnectTornDown ) {"), 3)
         for refusal in (
             "A signed-in Steam identity is required for local play.",
-            "A valid platform authentication ticket is required.",
-            "Platform authentication rejected the connection.",
+            "No Steam auth token.",
+            "Failed to verify Steam auth token",
         ):
             after = connect[connect.index(refusal) :]
             self.assertLess(after.index("*newcl = {};"), after.index("return;"))

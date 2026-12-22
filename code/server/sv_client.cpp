@@ -1345,15 +1345,16 @@ void SV_HandleSteamProviderEvent( unsigned int type, int result,
 			continue;
 		}
 		if ( type == FNQL_STEAM_EVENT_AUTH_RESULT && client.platformAuthTicketSession ) {
-			if ( result == FNQL_STEAM_RESULT_OK ) {
+			if ( result == FNQL_STEAM_RESULT_OK && response == 0 ) {
 				if ( !client.platformAuthValidated ) {
 					client.platformAuthValidated = qtrue;
 					Com_DPrintf( "Platform authentication validated client %d.\n", clientNum );
 				}
 			} else if ( result != FNQL_STEAM_RESULT_PENDING ) {
 				Com_Printf( S_COLOR_YELLOW
-					"Platform authentication rejected client %d (result %d).\n",
-					clientNum, result );
+					"Platform authentication rejected client %d (result %d, Steam response %u).\n",
+					clientNum, result, static_cast<unsigned int>( response ) );
+				client.platformAuthValidated = qfalse;
 				const auto message = fnql::server::cvars::SteamAuthFailure( response );
 				SV_DropClient( &client, message.c_str() );
 			}
@@ -1924,6 +1925,16 @@ void SV_DirectConnect( const netadr_t *from ) {
 		}
 	}
 
+	// Reject a new secure connection before disturbing a slot it might reuse.
+	// A lost connectResponse above still belongs to the accepted session.
+	if ( retailUdp && SV_SteamSecureMode() && !SV_SteamAuthReady() ) {
+		if ( !SVC_RateLimit( &bucket, 10, 200 ) ) {
+			NET_OutOfBandPrint( NS_SERVER, from,
+				"print\nSteam authentication is unavailable on this server.\n" );
+		}
+		return;
+	}
+
 	// quick reject
 	newcl = nullptr;
 	for ( client_t &client : SV_Clients() ) {
@@ -2064,7 +2075,8 @@ gotnewcl:
 		if ( localLoopback && providerAvailable ) {
 			fnqlSteamStatus_t localStatus{};
 			localStatus.size = sizeof( localStatus );
-			if ( !FNQL_Steam_GetStatus( &localStatus ) || !localStatus.local_steam_id ) {
+			if ( !FNQL_Steam_GetStatus( &localStatus ) || !localStatus.client_logged_on ||
+				!localStatus.local_steam_id ) {
 				fnql::server::auth::SecureErase( &auth, sizeof( auth ) );
 				NET_OutOfBandPrint( NS_SERVER, from,
 					"print\nA signed-in Steam identity is required for local play.\n" );
@@ -2079,9 +2091,11 @@ gotnewcl:
 			Com_DPrintf( "Accepted local loopback Steam identity %llu without a GameServer ticket.\n",
 				static_cast<unsigned long long>( retailSteamId ) );
 		} else {
+			// QLDS 1168250 and QLSRP SV_DirectConnect distinguish a missing
+			// token from one Steam refused before queuing validation.
 			if ( providerAvailable && !hasRetailAuth ) {
 				NET_OutOfBandPrint( NS_SERVER, from,
-					"print\nA valid platform authentication ticket is required.\n" );
+					"print\nNo Steam auth token.\n" );
 				// The game was already told this client left and its
 				// resources are released; the slot must not stay active
 				// for a connection that is being refused.
@@ -2106,7 +2120,7 @@ gotnewcl:
 					if ( result != FNQL_STEAM_RESULT_OK && result != FNQL_STEAM_RESULT_PENDING ) {
 						fnql::server::auth::SecureErase( &auth, sizeof( auth ) );
 						NET_OutOfBandPrint( NS_SERVER, from,
-							"print\nPlatform authentication rejected the connection.\n" );
+							"print\nFailed to verify Steam auth token\n" );
 						if ( reconnectTornDown ) {
 							*newcl = {};
 						}
@@ -2114,7 +2128,8 @@ gotnewcl:
 					}
 					platformAuthSession = true;
 					platformAuthTicketSession = true;
-					platformAuthValidated = result == FNQL_STEAM_RESULT_OK;
+					// Secure admission always waits for the matching server callback.
+					platformAuthValidated = result == FNQL_STEAM_RESULT_OK && !SV_SteamSecureMode();
 				}
 			}
 		}
@@ -2252,6 +2267,10 @@ void SV_FreeClient(client_t *client)
 	if ( client->platformAuthTicketSession && client->platformSteamIdValue != 0 ) {
 		SV_SteamP2PCloseClient( client->platformSteamIdValue );
 		FNQL_Steam_EndAuthSession( client->platformSteamIdValue );
+		Com_DPrintf( "Steam auth ended slot=%d start=%u validated=%d\n",
+			svs.clients ? SV_ClientIndex( client ) : -1,
+			static_cast<unsigned int>( client->platformAuthStartedTime ),
+			client->platformAuthValidated != qfalse );
 	}
 	client->platformAuthTicketSession = qfalse;
 	client->platformAuthSession = qfalse;
@@ -3815,6 +3834,11 @@ static void SV_UserMove( client_t *cl, msg_t *msg, bool delta ) {
 				Com_DPrintf( "%s: didn't get cp command, resending gamestate\n", cl->name );
 				SV_SendClientGameState( cl );
 			}
+			return;
+		}
+		// Keep loading and pure negotiation live while Steam checks this ticket.
+		// SV_CheckTimeouts bounds the wait even if no callback arrives.
+		if ( cl->platformAuthTicketSession && !cl->platformAuthValidated && SV_SteamSecureMode() ) {
 			return;
 		}
 		// Anchor the spawn on the oldest command in this packet, the way the

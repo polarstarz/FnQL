@@ -559,7 +559,7 @@ void		SV_SteamStats_ProcessEventJson( unsigned int steamIdLow, unsigned int stea
 				const char *eventName, const char *json );
 void		SV_FlushAllSteamStats( void );
 void		SV_HandleSteamProviderEvent( unsigned int type, int result,
-				uint64_t subjectId );
+				uint64_t subjectId, uint64_t response );
 // Retail Quake Live qagame query exports (native structured ABI only). Each
 // answers its documented neutral value when the loaded module lacks the slot.
 qboolean	SV_GameQueryExportsAvailable( void );

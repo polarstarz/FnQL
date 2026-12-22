@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "ql_extension_engine.hpp"
 #include "server_cvar_compat.hpp"
 #include "../qcommon/netchan_safety.hpp"
 
@@ -1662,6 +1663,9 @@ void SV_Frame( int msec, int realMsec ) {
 
 		// let everything in the world think and move
 		VM_Call( gvm, 1, GAME_RUN_FRAME, sv.time );
+#if defined(__linux__) && defined(DEDICATED)
+		fnql::extensions::host.dispatch( QL_EXT_FRAME, sv.time );
+#endif
 
 		if ( lockstep ) {
 			SV_LockstepEndFrame();

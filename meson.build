@@ -1549,6 +1549,28 @@ test('fnql_factory_runtime_source', python,
 test('fnql_retail_factory_probe', python,
   args: [files('tests/retail_factory_probe_tests.py'), '--meson'],
 )
+ql_client_packages_tests = executable('ql_client_packages_tests',
+  'tests/ql_client_packages_tests.cpp',
+  install: false)
+test('ql_client_packages', ql_client_packages_tests)
+
+if linux
+  if build_server
+    ql_recorder = shared_module('ql_extension_recorder', 'tests/ql_extension_recorder.c',
+      install: false)
+    ql_extension_tests = executable('ql_extension_tests', 'tests/ql_extension_tests.cpp',
+      dependencies: cpp.find_library('dl'), install: false)
+    test('ql_extension', ql_extension_tests, args: [ql_recorder])
+  endif
+  linux_steam_runtime_tests = executable('ql_linux_steam_runtime_tests',
+    'tests/steam_linux_runtime_tests.cpp',
+    install: false)
+  test('ql_linux_steam_runtime', linux_steam_runtime_tests)
+endif
+test('ql_linux_inventory', python,
+  args: files('tests/ql_linux_inventory_tests.py'),
+  workdir: meson.project_source_root())
+
 test('fnql_steam_provider_source', python,
   args: files('tests/steam_provider_source_tests.py'),
 )

@@ -1,0 +1,55 @@
+{
+  "profile": "quakelive",
+  "date": "2026-12-22",
+  "platform": "Ubuntu 24.04 WSL2",
+  "depot_build": 1168250,
+  "game_commit": "7a6af1d1be1d7501f0917ceba83298d3e373f712",
+  "provider_version": "0.3.4",
+  "server_builds": [
+    {
+      "arch": "i686",
+      "sha256": "979326d7349f099dd8c0a63e8372600345b454062c11e8993e279fdea493ec9c",
+      "execution": "x86 host",
+      "meson_tests_passed": 6,
+      "fnql_game_bot": true,
+      "distinct_client_packages_published": 2,
+      "client_packages_with_policy_disabled": 0,
+      "anonymous_steam_login": "passed",
+      "extension_recorder": [
+        "retail",
+        "fnql"
+      ]
+    },
+    {
+      "arch": "x86_64",
+      "sha256": "ee22178ee198236926ab44fe44a3f594e0139a8a842608afafb72d1fe81b0641",
+      "execution": "x86 host",
+      "meson_tests_passed": 6,
+      "fnql_game_bot": true,
+      "distinct_client_packages_published": 2,
+      "client_packages_with_policy_disabled": 0,
+      "anonymous_steam_login": "passed",
+      "extension_recorder": [
+        "retail",
+        "fnql"
+      ]
+    },
+    {
+      "arch": "aarch64",
+      "sha256": "8f1615e0d0de569b3e94cf5a50fb4fabe1a3b3d05e3b7b893997c90d5d093537",
+      "execution": "qemu-user",
+      "meson_tests_passed": 6,
+      "fnql_game_bot": true,
+      "distinct_client_packages_published": 2,
+      "client_packages_with_policy_disabled": 0,
+      "anonymous_steam_login": "unavailable",
+      "extension_recorder": [
+        "fnql"
+      ]
+    }
+  ],
+  "live_ticket_verified": false,
+  "public_listing_tested": false,
+  "arm64_hardware_tested": false,
+  "release_change": false
+}

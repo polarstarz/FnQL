@@ -309,6 +309,10 @@ canonical executable modes after CI artifact transfer, writes a deterministic
 `.tar.gz`, and reopens it to verify the client, dedicated server, all three
 renderer modules, package sidecars, ELF i386 identity, and safe archive paths.
 
+For a local QLDS server with an authorized Linux Steam provider, see
+[Linux dedicated server checks](docs/fnql/LINUX_SERVER.md). The live probe
+checks the provider, Steam API and Steam client library actually loaded.
+
 #### Linux aarch64, armv7l, ppc64le and ppc64
 
 These targets build the dedicated server with Meson. The client is not

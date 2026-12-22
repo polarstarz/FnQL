@@ -87,8 +87,12 @@ servers drop a mismatch with retail's "Unpure client detected" text.
 
 - **Server.** On a pure server FnQL lists, in the `sv_fnqlClientPaks`
   systeminfo key, the pure checksums of the loaded paks holding
-  `fnql_cgamex86.dll` (the FnQL-game client package,
-  `fnql_game_client.pk3`). `SV_VerifyPaks_f` accepts such a checksum where
+  `fnql_cgamex86.dll`, `fnql_cgamex86_64.dll`, `fnql_cgamei386.so` or
+  `fnql_cgamex86_64.so`. Put each trusted client package under a distinct
+  pk3 filename so the files can coexist. The server keeps the host's
+  matching client packages first, removes duplicate checksums and publishes
+  at most eight. Dedicated-only architectures add no client names.
+  `SV_VerifyPaks_f` accepts a listed checksum where
   retail expects the `cgamex86.dll` pak, and logs "<name> is pure with the
   FnQL-game client package". With no such pak, an unpure server or
   `sv_fnqlClientModules 0` (archived, latched, default 1), the key is empty and

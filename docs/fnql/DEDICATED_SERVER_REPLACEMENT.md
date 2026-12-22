@@ -193,20 +193,21 @@ FnQL already has:
 
 The gaps that decide this plan:
 
-1. **No Steam on the Linux server.** The provider has a validated Win32 lane
-   only ([`STEAM_PROVIDER.md`](STEAM_PROVIDER.md)). A Linux FnQL server has
-   no GameServer logon, tickets, VAC, Steam listing or unattended Workshop.
+1. **Linux Steam qualification.** The [Linux server checks](LINUX_SERVER.md)
+   confirm anonymous GameServer login with provider 0.3.4 on AMD64 and i686.
+   Live tickets, VAC, listing and unattended Workshop still need evidence.
 2. **No retail match stats on Linux.** The reader for retail qagame's match
    documents (a VC10 JsonCpp value) exists only in the Win32 provider. With
    retail `qagamei386.so` or `qagamex64.so`, ZMQ stats, QLStats and the
    journal get no match events. FnQL-game is unaffected, because it passes
    JSON text.
-3. **No extension host,** so nothing replaces minqlx.
-4. **No `qzeroded` evidence.** Every retail observation so far comes from
-   `quakelive_steam.exe`.
-5. **Operator gaps from the parity audit**
-   ([`RETAIL_PARITY_GAPS.md`](RETAIL_PARITY_GAPS.md)): Steam heartbeats
-   ignore `sv_master`, and Steam auth failures don't give retail's reason.
+3. **Partial extension host.** The [Linux recorder](SERVER_EXTENSIONS.md)
+   exercises the first native events. The minqlx bridge is on hold for
+   licensing review.
+4. **Incomplete QLDS comparison.** The [inventory](QLDS_EVIDENCE.md)
+   covers both executables. D0 still needs service and operator transcripts.
+5. **Operator checks.** Compare Steam visibility and failed ticket messages
+   against QLDS using the new heartbeat and authorization response fields.
 6. **Not drop-in.** The SteamCMD install, the launch names and the hosting
    tools do not find FnQL.
 
@@ -750,9 +751,9 @@ Each item is optional and default-off.
 1. **QLDS installs as basepath.** `AGENTS.md` names the retail client
    install. A free SteamCMD install of app 349090 is the normal hosting path
    and carries retail content legitimately. Should it be accepted?
-2. **Steam on Linux and x86_64.** D0 confirmed an AMD64 Steam API and
-   `qagamex64.so` in the depot. Verify server startup and the private
-   provider on Linux before revisiting the platform and distribution rules.
+2. **Steam on Linux and x86_64.** The private provider and both x86 QLDS
+   modules passed server startup and anonymous login. Complete the live
+   player and operator checks before revisiting distribution.
 3. **Python runtime.** Administrator-supplied libpython only (recommended,
    matching libzmq), or a bundled one through a Meson wrap.
 4. **minqlx API compatibility.** The bridge is a clean-room rewrite of a

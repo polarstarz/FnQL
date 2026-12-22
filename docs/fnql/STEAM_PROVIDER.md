@@ -404,9 +404,11 @@ runtime/provider and their own live validation. No local subscription IDs,
 install folders, account data, or retail assets are recorded in this document
 or repository.
 
-The [Linux QLDS inventory](QLDS_EVIDENCE.md) identifies the i686 and AMD64
-library paths, the provider build results and the remaining ABI checks.
-Linux GameServer login and client ticket validation are still open.
+The [Linux QLDS inventory](QLDS_EVIDENCE.md) records the initial build.
+With private provider 0.3.4 the [Linux server check](LINUX_SERVER.md)
+confirms the mapped Steam libraries, anonymous login and connected callback
+on i686 and AMD64. A real client's ticket still needs validation. The
+published Win32 provider pin is unchanged.
 
 ## Implemented service surface
 

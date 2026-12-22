@@ -175,8 +175,10 @@ Ordered by how much a player or operator would notice. None is plugged yet.
 - **Steam heartbeats.** Retail calls `EnableHeartbeats( sv_master == 1 )`
   when the server starts and `EnableHeartbeats( 0 )` at shutdown
   (`0x465db0`, called from `0x4e32f7`, `0x4e3aac`, `0x4e402b`), so
-  `sv_master 0` keeps a server off Steam's list. The provider ABI has no
-  heartbeat switch and always advertises; this needs a provider capability.
+  `sv_master 0` keeps a server off Steam's list. Provider 0.3.4 supports
+  this setting at startup and on updates. A provider without that
+  capability skips startup when publication is disabled. External listing
+  visibility still needs a live check.
 
 ### Join path leftovers
 
@@ -186,8 +188,10 @@ not re-read unless an address is given as verified above.
 - **Steam auth failure handling.** Retail drops with
   `Failed to authenticate with Steam: <reason>` from a nine-entry table
   (`0x465ceb`, `0x560e28`), ignores one response code, and has no timeout.
-  FnQL says "Platform authentication failed" and drops after ten seconds
-  without an answer. The reason needs a provider field.
+  Provider 0.3.4 supplies the numeric response. Both Linux QLDS binaries
+  contain the same nine rejection strings. FnQL uses those labels, retains
+  the older generic message when the code is absent and keeps the ten-second
+  timeout. A canceled ticket still fails authentication.
 - **Connect-time wording.** A bad challenge is "Incorrect challenge, please
   reconnect." where retail says `No or bad challenge for address.`; the
   reconnect limit prints "Reconnecting, please wait" where retail is silent;

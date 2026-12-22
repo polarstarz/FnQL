@@ -21,6 +21,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
 #include "server.h"
+#include "ql_extension_engine.hpp"
+#include "ql_client_packages.hpp"
 
 #include <array>
 #include <cstring>
@@ -468,8 +470,8 @@ void SV_PublishFnQLClientPaks( void ) {
 
 	sv.numFnqlClientPaks = 0;
 	if ( sv.pure != 0 && sv_fnqlClientModules && sv_fnqlClientModules->integer ) {
-		sv.numFnqlClientPaks = FS_PureChecksumsForFile( FNQL_GAME_CGAME_MODULE_FILE,
-			sv.fnqlClientPakChecksums, static_cast<int>( std::size( sv.fnqlClientPakChecksums ) ) );
+		sv.numFnqlClientPaks = fnql::server::ClientPackageChecksums( FNQL_GAME_CGAME_MODULE_FILE,
+			sv.fnqlClientPakChecksums, FS_PureChecksumsForFile );
 	}
 	for ( int i = 0; i < sv.numFnqlClientPaks; i++ ) {
 		Q_strcat( list.data(), static_cast<int>( list.size() ),
@@ -488,12 +490,8 @@ SV_AcceptsFnQLClientPak
 ================
 */
 qboolean SV_AcceptsFnQLClientPak( int pureChecksum ) {
-	for ( int i = 0; i < sv.numFnqlClientPaks; i++ ) {
-		if ( sv.fnqlClientPakChecksums[i] == pureChecksum ) {
-			return qtrue;
-		}
-	}
-	return qfalse;
+	return fnql::server::AcceptedClientPackage( pureChecksum,
+		sv.fnqlClientPakChecksums, sv.numFnqlClientPaks ) ? qtrue : qfalse;
 }
 
 
@@ -511,6 +509,9 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	bool		isBot;
 	const char	*p;
 
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::host.dispatch( QL_EXT_MAP_END, sv.time );
+#endif
 	// shut down the existing game if it is running
 	SV_ShutdownGameProgs();
 
@@ -806,6 +807,9 @@ void SV_SpawnServer( const char *mapname, qboolean killBots ) {
 	Com_Printf ("-----------------------------------\n");
 
 	Sys_SetStatus( "Running map %s", mapname );
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::MapStart( mapname );
+#endif
 	SV_MapPoolRefreshCvars();
 
 	// suppress hitch warning
@@ -823,6 +827,9 @@ Only called at main exe startup, not for each game
 void SV_Init( void )
 {
 	SV_AddOperatorCommands();
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::Init();
+#endif
 
 	if ( com_dedicated->integer )
 		SV_AddDedicatedCommands();
@@ -1124,6 +1131,9 @@ void SV_Shutdown( const char *finalmsg ) {
 		SV_FinalMessage( finalmsg );
 	}
 
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::Shutdown();
+#endif
 	SV_RemoveOperatorCommands();
 	SV_MasterShutdown();
 	SV_FlushAllSteamStats();

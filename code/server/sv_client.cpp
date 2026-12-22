@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // sv_client.cpp -- server code for dealing with clients
 
 #include "server.h"
+#include "ql_extension_engine.hpp"
 #include "../qcommon/protocol_contract.hpp"
 #include "../qcommon/netchan_safety.hpp"
 #include "../platform/fnql_steam.h"
@@ -1332,7 +1333,7 @@ void SV_FlushAllSteamStats( void ) {
 }
 
 void SV_HandleSteamProviderEvent( unsigned int type, int result,
-		uint64_t subjectId ) {
+		uint64_t subjectId, uint64_t response ) {
 	if ( subjectId == 0 || !svs.clients ) {
 		return;
 	}
@@ -1353,7 +1354,8 @@ void SV_HandleSteamProviderEvent( unsigned int type, int result,
 				Com_Printf( S_COLOR_YELLOW
 					"Platform authentication rejected client %d (result %d).\n",
 					clientNum, result );
-				SV_DropClient( &client, "Platform authentication failed" );
+				const auto message = fnql::server::cvars::SteamAuthFailure( response );
+				SV_DropClient( &client, message.c_str() );
 			}
 		} else if ( type == FNQL_STEAM_EVENT_USER_STATS_RECEIVED ) {
 			if ( result == FNQL_STEAM_RESULT_OK ) {
@@ -2278,6 +2280,10 @@ void SV_DropClient( client_t *drop, const char *reason ) {
 	}
 
 	isBot = drop->netchan.remoteAddress.type == NA_BOT;
+#if defined(__linux__) && defined(DEDICATED)
+	if ( fnql::extensions::host.active() )
+		fnql::extensions::host.dispatch( QL_EXT_DROP, sv.time, SV_ClientIndex( drop ) );
+#endif
 
 	Q_strncpyz( name.data(), drop->name, SV_ArraySize(name) );	// for further DPrintf() because drop->name will be nuked in SV_SetUserinfo()
 
@@ -2619,6 +2625,9 @@ void SV_ClientEnterWorld( client_t *client, const usercmd_t *cmd ) {
 
 	// call the game begin function
 	VM_Call( gvm, 1, GAME_CLIENT_BEGIN, clientNum );
+#if defined(__linux__) && defined(DEDICATED)
+	fnql::extensions::host.dispatch( QL_EXT_BEGIN, sv.time, clientNum );
+#endif
 }
 
 

@@ -150,7 +150,8 @@ class GameModuleProviderSourceTests(unittest.TestCase):
         verify = function_body(sv_client, r"static void SV_VerifyPaks_f\( client_t \*cl \)")
 
         self.assertIn("if ( sv.pure != 0 && sv_fnqlClientModules && sv_fnqlClientModules->integer ) {", publish)
-        self.assertIn("FS_PureChecksumsForFile( FNQL_GAME_CGAME_MODULE_FILE,", publish)
+        self.assertIn("ClientPackageChecksums( FNQL_GAME_CGAME_MODULE_FILE,", publish)
+        self.assertIn("sv.fnqlClientPakChecksums, FS_PureChecksumsForFile", publish)
         self.assertIn('Cvar_Set( "sv_fnqlClientPaks", list.data() );', publish)
         self.assertIn('Cvar_Get( "sv_fnqlClientPaks", "", CVAR_SYSTEMINFO | CVAR_ROM );', sv_init)
         self.assertIn("!( retailBinKnown && clientBin == nBinChkSum )", verify)

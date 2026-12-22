@@ -74,7 +74,10 @@ done
   listed items before startup finishes. Confirm registrations, file reads
   and download behavior on a running server before implementing that policy.
 
-## Differences to resolve
+## Differences at the first inventory
+
+These observations predate provider 0.3.4. See the [Linux server checks](LINUX_SERVER.md)
+for the subsequent loader changes and live GameServer results.
 
 | Boundary | Observation | Next check |
 | --- | --- | --- |

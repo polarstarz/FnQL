@@ -43,6 +43,16 @@ static constexpr int MAX_USERMOVE = 400;
 
 static bot_input_t *botinputs;
 
+static bot_input_t *EA_InputForClient(int client)
+{
+	if (!botinputs || client < 0 || client >= botlibglobals.maxclients)
+	{
+		botimport.Print(PRT_ERROR, "EA: invalid bot input client %d\n", client);
+		return nullptr;
+	}
+	return &botinputs[client];
+}
+
 //===========================================================================
 //
 // Parameter:				-
@@ -121,11 +131,7 @@ void EA_DropInv( int client, const char *inv )
 //===========================================================================
 void EA_Gesture(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_GESTURE;
+	EA_Action(client, ACTION_GESTURE);
 } //end of the function EA_Gesture
 //===========================================================================
 //
@@ -145,9 +151,8 @@ void EA_Command( int client, const char *command )
 //===========================================================================
 void EA_SelectWeapon(int client, int weapon)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	bi->weapon = weapon;
 } //end of the function EA_SelectWeapon
@@ -159,11 +164,7 @@ void EA_SelectWeapon(int client, int weapon)
 //===========================================================================
 void EA_Attack(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_ATTACK;
+	EA_Action(client, ACTION_ATTACK);
 } //end of the function EA_Attack
 //===========================================================================
 //
@@ -173,11 +174,7 @@ void EA_Attack(int client)
 //===========================================================================
 void EA_Talk(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_TALK;
+	EA_Action(client, ACTION_TALK);
 } //end of the function EA_Talk
 //===========================================================================
 //
@@ -187,11 +184,7 @@ void EA_Talk(int client)
 //===========================================================================
 void EA_Use(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_USE;
+	EA_Action(client, ACTION_USE);
 } //end of the function EA_Use
 //===========================================================================
 //
@@ -201,11 +194,7 @@ void EA_Use(int client)
 //===========================================================================
 void EA_Respawn(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_RESPAWN;
+	EA_Action(client, ACTION_RESPAWN);
 } //end of the function EA_Respawn
 //===========================================================================
 //
@@ -215,9 +204,8 @@ void EA_Respawn(int client)
 //===========================================================================
 void EA_Jump(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	if (bi->actionflags & ACTION_JUMPEDLASTFRAME)
 	{
@@ -236,9 +224,8 @@ void EA_Jump(int client)
 //===========================================================================
 void EA_DelayedJump(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	if (bi->actionflags & ACTION_JUMPEDLASTFRAME)
 	{
@@ -257,11 +244,7 @@ void EA_DelayedJump(int client)
 //===========================================================================
 void EA_Crouch(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_CROUCH;
+	EA_Action(client, ACTION_CROUCH);
 } //end of the function EA_Crouch
 //===========================================================================
 //
@@ -271,11 +254,7 @@ void EA_Crouch(int client)
 //===========================================================================
 void EA_Walk(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_WALK;
+	EA_Action(client, ACTION_WALK);
 } //end of the function EA_Walk
 //===========================================================================
 //
@@ -285,9 +264,8 @@ void EA_Walk(int client)
 //===========================================================================
 void EA_Action(int client, int action)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	bi->actionflags |= action;
 } //end of function EA_Action
@@ -299,11 +277,7 @@ void EA_Action(int client, int action)
 //===========================================================================
 void EA_MoveUp(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVEUP;
+	EA_Action(client, ACTION_MOVEUP);
 } //end of the function EA_MoveUp
 //===========================================================================
 //
@@ -313,11 +287,7 @@ void EA_MoveUp(int client)
 //===========================================================================
 void EA_MoveDown(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVEDOWN;
+	EA_Action(client, ACTION_MOVEDOWN);
 } //end of the function EA_MoveDown
 //===========================================================================
 //
@@ -327,11 +297,7 @@ void EA_MoveDown(int client)
 //===========================================================================
 void EA_MoveForward(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVEFORWARD;
+	EA_Action(client, ACTION_MOVEFORWARD);
 } //end of the function EA_MoveForward
 //===========================================================================
 //
@@ -341,11 +307,7 @@ void EA_MoveForward(int client)
 //===========================================================================
 void EA_MoveBack(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVEBACK;
+	EA_Action(client, ACTION_MOVEBACK);
 } //end of the function EA_MoveBack
 //===========================================================================
 //
@@ -355,11 +317,7 @@ void EA_MoveBack(int client)
 //===========================================================================
 void EA_MoveLeft(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVELEFT;
+	EA_Action(client, ACTION_MOVELEFT);
 } //end of the function EA_MoveLeft
 //===========================================================================
 //
@@ -369,11 +327,7 @@ void EA_MoveLeft(int client)
 //===========================================================================
 void EA_MoveRight(int client)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
-
-	bi->actionflags |= ACTION_MOVERIGHT;
+	EA_Action(client, ACTION_MOVERIGHT);
 } //end of the function EA_MoveRight
 //===========================================================================
 //
@@ -383,9 +337,8 @@ void EA_MoveRight(int client)
 //===========================================================================
 void EA_Move(int client, vec3_t dir, float speed)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	VectorCopy(dir, bi->dir);
 	//cap speed
@@ -401,9 +354,8 @@ void EA_Move(int client, vec3_t dir, float speed)
 //===========================================================================
 void EA_View(int client, vec3_t viewangles)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	VectorCopy(viewangles, bi->viewangles);
 } //end of the function EA_View
@@ -424,9 +376,13 @@ void EA_EndRegular(int client, float thinktime)
 //===========================================================================
 void EA_GetInput(int client, float thinktime, bot_input_t *input)
 {
-	bot_input_t *bi;
-
-	bi = &botinputs[client];
+	if (!input) return;
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi)
+	{
+		*input = {};
+		return;
+	}
 	bi->thinktime = thinktime;
 	*input = *bi;
 } //end of the function EA_GetInput
@@ -438,10 +394,10 @@ void EA_GetInput(int client, float thinktime, bot_input_t *input)
 //===========================================================================
 void EA_ResetInput(int client)
 {
-	bot_input_t *bi;
 	int jumped;
 
-	bi = &botinputs[client];
+	bot_input_t *bi = EA_InputForClient(client);
+	if (!bi) return;
 
 	bi->thinktime = 0;
 	VectorClear(bi->dir);

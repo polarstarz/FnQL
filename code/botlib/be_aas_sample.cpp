@@ -103,21 +103,18 @@ void AAS_InitAASLinkHeap(void)
 #ifdef BSPC
 		max_aaslinks = 6144;
 #else
-		max_aaslinks = (int) LibVarValue("max_aaslinks", "6144");
+		max_aaslinks = LibVarCount("max_aaslinks", "6144", INT_MAX / sizeof(aas_link_t) - 1);
 #endif
-		if (max_aaslinks < 0) max_aaslinks = 0;
 		aasworld.linkheapsize = max_aaslinks;
 		aasworld.linkheap = botlib::HunkAlloc<aas_link_t>(max_aaslinks);
 	} //end if
 	//link the links on the heap
 	aasworld.linkheap[0].prev_ent = nullptr;
-	aasworld.linkheap[0].next_ent = &aasworld.linkheap[1];
-	for (i = 1; i < max_aaslinks-1; i++)
+	for (i = 1; i < max_aaslinks; i++)
 	{
 		aasworld.linkheap[i].prev_ent = &aasworld.linkheap[i - 1];
-		aasworld.linkheap[i].next_ent = &aasworld.linkheap[i + 1];
+		aasworld.linkheap[i - 1].next_ent = &aasworld.linkheap[i];
 	} //end for
-	aasworld.linkheap[max_aaslinks-1].prev_ent = &aasworld.linkheap[max_aaslinks-2];
 	aasworld.linkheap[max_aaslinks-1].next_ent = nullptr;
 	//pointer to the first free link
 	aasworld.freelinks = &aasworld.linkheap[0];
@@ -474,13 +471,8 @@ aas_trace_t AAS_TraceClientBBox(vec3_t start, vec3_t end, int presencetype,
 	
 	while (1)
 	{
-		//pop up the stack
-		tstack_p--;
-		//if the trace stack is empty (ended up with a piece of the
-		//line to be traced in an area)
-		if (tstack_p < tracestack)
+		if (tstack_p == tracestack)
 		{
-			tstack_p++;
 			//nothing was hit
 			trace.startsolid = qfalse;
 			trace.fraction = 1.0;
@@ -493,7 +485,7 @@ aas_trace_t AAS_TraceClientBBox(vec3_t start, vec3_t end, int presencetype,
 			return trace;
 		} //end if
 		//number of the current node to test the line against
-		nodenum = tstack_p->nodenum;
+		nodenum = (--tstack_p)->nodenum;
 		//if it is an area
 		if (nodenum < 0)
 		{
@@ -711,6 +703,7 @@ int AAS_TraceAreas(vec3_t start, vec3_t end, int *areas, vec3_t *points, int max
 	aas_plane_t *plane;
 
 	numareas = 0;
+	if (!areas || maxareas <= 0) return 0;
 	areas[0] = 0;
 	if (!aasworld.loaded) return numareas;
 
@@ -725,16 +718,9 @@ int AAS_TraceAreas(vec3_t start, vec3_t end, int *areas, vec3_t *points, int max
 
 	while (1)
 	{
-		//pop up the stack
-		tstack_p--;
-		//if the trace stack is empty (ended up with a piece of the
-		//line to be traced in an area)
-		if (tstack_p < tracestack)
-		{
-			return numareas;
-		} //end if
+		if (tstack_p == tracestack) return numareas;
 		//number of the current node to test the line against
-		nodenum = tstack_p->nodenum;
+		nodenum = (--tstack_p)->nodenum;
 		//if it is an area
 		if (nodenum < 0)
 		{
@@ -1167,15 +1153,10 @@ aas_link_t *AAS_AASLinkEntity(vec3_t absmins, vec3_t absmaxs, int entnum)
 	lstack_p->nodenum = 1;		//starting at the root of the tree
 	lstack_p++;
 	
-	while (1)
+	while (lstack_p != linkstack)
 	{
-		//pop up the stack
-		lstack_p--;
-		//if the trace stack is empty (ended up with a piece of the
-		//line to be traced in an area)
-		if (lstack_p < linkstack) break;
 		//number of the current node to test the line against
-		nodenum = lstack_p->nodenum;
+		nodenum = (--lstack_p)->nodenum;
 		//if it is an area
 		if (nodenum < 0)
 		{
@@ -1266,6 +1247,7 @@ int AAS_BBoxAreas(vec3_t absmins, vec3_t absmaxs, int *areas, int maxareas)
 	aas_link_t *linkedareas, *link;
 	int num;
 
+	if (!areas || maxareas <= 0) return 0;
 	linkedareas = AAS_AASLinkEntity(absmins, absmaxs, -1);
 	num = 0;
 	for (link = linkedareas; link; link = link->next_area)

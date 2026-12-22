@@ -89,10 +89,10 @@ int Sys_MilliSeconds(void)
 //===========================================================================
 static qboolean ValidEntityNumber(int num, const char *str)
 {
-	if ( num < 0 || num > botlibglobals.maxentities )
+	if ( num < 0 || num >= botlibglobals.maxentities )
 	{
 		botimport.Print(PRT_ERROR, "%s: invalid entity number %d, [0, %d]\n",
-										str, num, botlibglobals.maxentities);
+										str, num, botlibglobals.maxentities - 1);
 		return qfalse;
 	} //end if
 	return qtrue;
@@ -136,8 +136,8 @@ static int Export_BotLibSetup( void )
 
 	botimport.Print( PRT_MESSAGE, "------- BotLib Initialization -------\n" );
 
-	botlibglobals.maxclients = (int) LibVarValue( "maxclients", "64" );
-	botlibglobals.maxentities = (int) LibVarValue( "maxentities", "1024" );
+	botlibglobals.maxclients = LibVarCount("maxclients", "64", MAX_CLIENTS);
+	botlibglobals.maxentities = LibVarCount("maxentities", "1024", MAX_GENTITIES);
 
 	errnum = AAS_Setup();			//be_aas_main.c
 	if (errnum != BLERR_NOERROR) return errnum;

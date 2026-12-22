@@ -132,7 +132,7 @@ static weaponconfig_t *weaponconfig;
 //========================================================================
 static int BotValidWeaponNumber(int weaponnum)
 {
-	if (weaponnum <= 0 || weaponnum > weaponconfig->numweapons)
+	if (!weaponconfig || weaponnum <= 0 || weaponnum >= weaponconfig->numweapons)
 	{
 		botimport.Print(PRT_ERROR, "weapon number out of range\n");
 		return qfalse;
@@ -201,20 +201,10 @@ static weaponconfig_t *LoadWeaponConfig(const char *filename)
 	weaponconfig_t *wc;
 	weaponinfo_t weaponinfo;
 
-	max_weaponinfo = (int) LibVarValue("max_weaponinfo", "32");
-	if (max_weaponinfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_weaponinfo = %d\n", max_weaponinfo);
-		max_weaponinfo = 32;
-		LibVarSet("max_weaponinfo", "32");
-	} //end if
-	max_projectileinfo = (int) LibVarValue("max_projectileinfo", "32");
-	if (max_projectileinfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_projectileinfo = %d\n", max_projectileinfo);
-		max_projectileinfo = 32;
-		LibVarSet("max_projectileinfo", "32");
-	} //end if
+	// Both arrays share one allocation whose size is passed to an int import.
+	constexpr int arrayBudget = (INT_MAX - sizeof(weaponconfig_t)) / 2;
+	max_weaponinfo = LibVarCount("max_weaponinfo", "32", arrayBudget / sizeof(weaponinfo_t) - 1);
+	max_projectileinfo = LibVarCount("max_projectileinfo", "32", arrayBudget / sizeof(projectileinfo_t) - 1);
 	Q_strncpyz( path, filename, sizeof( path ) );
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
 	source = LoadSourceFile(path);
@@ -350,6 +340,8 @@ static void BotFreeWeaponWeights(int weaponstate)
 	if (!ws) return;
 	if (ws->weaponweightconfig) FreeWeightConfig(ws->weaponweightconfig);
 	if (ws->weaponweightindex) FreeMemory(ws->weaponweightindex);
+	ws->weaponweightconfig = nullptr;
+	ws->weaponweightindex = nullptr;
 } //end of the function BotFreeWeaponWeights
 //===========================================================================
 //
@@ -364,6 +356,7 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 	ws = BotWeaponStateFromHandle(weaponstate);
 	if (!ws) return BLERR_CANNOTLOADWEAPONWEIGHTS;
 	BotFreeWeaponWeights(weaponstate);
+	if (!weaponconfig) return BLERR_CANNOTLOADWEAPONCONFIG;
 	//
 	ws->weaponweightconfig = ReadWeightConfig(filename);
 	if (!ws->weaponweightconfig)
@@ -371,7 +364,6 @@ int BotLoadWeaponWeights(int weaponstate, const char *filename)
 		botimport.Print(PRT_FATAL, "couldn't load weapon config %s\n", filename);
 		return BLERR_CANNOTLOADWEAPONWEIGHTS;
 	} //end if
-	if (!weaponconfig) return BLERR_CANNOTLOADWEAPONCONFIG;
 	ws->weaponweightindex = WeaponWeightIndex(ws->weaponweightconfig, weaponconfig);
 	return BLERR_NOERROR;
 } //end of the function BotLoadWeaponWeights
@@ -385,10 +377,9 @@ void BotGetWeaponInfo(int weaponstate, int weapon, weaponinfo_t *weaponinfo)
 {
 	bot_weaponstate_t *ws;
 
-	if (!BotValidWeaponNumber(weapon)) return;
+	if (!weaponinfo || !BotValidWeaponNumber(weapon)) return;
 	ws = BotWeaponStateFromHandle(weaponstate);
 	if (!ws) return;
-	if (!weaponconfig) return;
 	*weaponinfo = weaponconfig->weaponinfo[weapon];
 } //end of the function BotGetWeaponInfo
 //===========================================================================

@@ -227,7 +227,7 @@ void BotInterbreedGoalFuzzyLogic(int parent1, int parent2, int child)
 	p2 = BotGoalStateFromHandle(parent2);
 	c = BotGoalStateFromHandle(child);
 
-	if ( !p1 || !p2 || !c )
+	if ( !p1 || !p2 || !c || !p1->itemweightconfig || !p2->itemweightconfig || !c->itemweightconfig )
 		return;
 
 	InterbreedWeightConfigs(p1->itemweightconfig, p2->itemweightconfig,
@@ -260,7 +260,7 @@ void BotMutateGoalFuzzyLogic(int goalstate, float range)
 
 	gs = BotGoalStateFromHandle(goalstate);
 
-	if ( !gs ) return;
+	if ( !gs || !gs->itemweightconfig ) return;
 	EvolveWeightConfig(gs->itemweightconfig);
 } //end of the function BotMutateGoalFuzzyLogic
 //===========================================================================
@@ -278,13 +278,7 @@ static itemconfig_t *LoadItemConfig( const char *filename )
 	itemconfig_t *ic;
 	iteminfo_t *ii;
 
-	max_iteminfo = (int) LibVarValue("max_iteminfo", "256");
-	if (max_iteminfo < 0)
-	{
-		botimport.Print(PRT_ERROR, "max_iteminfo = %d\n", max_iteminfo);
-		max_iteminfo = 256;
-		LibVarSet( "max_iteminfo", "256" );
-	}
+	max_iteminfo = LibVarCount("max_iteminfo", "256", (INT_MAX / 2) / sizeof(iteminfo_t));
 
 	Q_strncpyz( path, filename, sizeof( path ) );
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
@@ -379,7 +373,7 @@ static void InitLevelItemHeap(void)
 
 	if (levelitemheap) FreeMemory(levelitemheap);
 
-	max_levelitems = (int) LibVarValue("max_levelitems", "256");
+	max_levelitems = LibVarCount("max_levelitems", "256", INT_MAX / sizeof(levelitem_t) - 1);
 	levelitemheap = botlib::ClearedAlloc<levelitem_t>(max_levelitems);
 
 	for (i = 0; i < max_levelitems-1; i++)
@@ -1704,6 +1698,8 @@ int BotLoadItemWeights(int goalstate, const char *filename)
 
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return BLERR_CANNOTLOADITEMWEIGHTS;
+	BotFreeItemWeights(goalstate);
+	if (!itemconfig) return BLERR_CANNOTLOADITEMWEIGHTS;
 	//load the weight configuration
 	gs->itemweightconfig = ReadWeightConfig(filename);
 	if (!gs->itemweightconfig)
@@ -1711,8 +1707,6 @@ int BotLoadItemWeights(int goalstate, const char *filename)
 		botimport.Print(PRT_FATAL, "couldn't load weights\n");
 		return BLERR_CANNOTLOADITEMWEIGHTS;
 	} //end if
-	//if there's no item configuration
-	if (!itemconfig) return BLERR_CANNOTLOADITEMWEIGHTS;
 	//create the item weight index
 	gs->itemweightindex = ItemWeightIndex(gs->itemweightconfig, itemconfig);
 	//everything went ok
@@ -1732,6 +1726,8 @@ void BotFreeItemWeights(int goalstate)
 	if (!gs) return;
 	if (gs->itemweightconfig) FreeWeightConfig(gs->itemweightconfig);
 	if (gs->itemweightindex) FreeMemory(gs->itemweightindex);
+	gs->itemweightconfig = nullptr;
+	gs->itemweightindex = nullptr;
 } //end of the function BotFreeItemWeights
 //===========================================================================
 //

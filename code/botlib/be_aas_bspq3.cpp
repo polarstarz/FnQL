@@ -291,6 +291,7 @@ int AAS_ValueForBSPEpairKey(int ent, const char *key, char *value, int size)
 {
 	bsp_epair_t *epair;
 
+	if (!value || size <= 0) return qfalse;
 	value[0] = '\0';
 	if (!AAS_BSPEntityInRange(ent)) return qfalse;
 	for (epair = bspworld.entities[ent].epairs; epair; epair = epair->next)

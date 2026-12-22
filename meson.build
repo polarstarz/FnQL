@@ -1412,6 +1412,18 @@ ql_bsp_contract_tests = executable('fnql_ql_bsp_contract_tests',
 )
 test('fnql_ql_bsp_contract', ql_bsp_contract_tests)
 
+botlib_tests = executable('fnql_botlib_tests',
+  'tests/botlib_tests.cpp',
+  'code/qcommon/q_shared.c',
+  'code/qcommon/q_math.c',
+  link_with: botlib,
+  include_directories: include_directories('code/botlib'),
+  c_args: common_c_args,
+  cpp_args: common_cpp_args + ['-DBOTLIB'],
+  dependencies: libm.found() ? [libm] : [],
+)
+test('fnql_botlib', botlib_tests)
+
 collision_model_parity_tests = executable('fnql_collision_model_parity_tests',
   'tests/collision_model_parity_tests.cpp',
   cpp_args: common_cpp_args,

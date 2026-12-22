@@ -32,6 +32,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "l_memory.h"
 #include "l_libvar.h"
+#include "botlib.h"
+#include "be_interface.h"
 
 //list with library variables
 libvar_t *libvarlist = nullptr;
@@ -44,34 +46,29 @@ libvar_t *libvarlist = nullptr;
 //===========================================================================
 static float LibVarStringValue( const char *string )
 {
-	int dotfound = 0;
+	float divisor = 0;
 	float value = 0;
 
-	while(*string)
+	// Retail 0x004a8500 accepts decimal digits and one optional point.
+	for (; *string; ++string)
 	{
-		if (*string < '0' || *string > '9')
+		if (*string == '.' && !divisor)
 		{
-			if (dotfound || *string != '.')
-			{
-				return 0;
-			} //end if
-			else
-			{
-				dotfound = 10;
-				string++;
-			} //end if
-		} //end if
-		if (dotfound)
+			divisor = 10;
+			continue;
+		}
+		if (*string < '0' || *string > '9') return 0;
+		const int digit = *string - '0';
+		if (divisor)
 		{
-			value = value + (float) (*string - '0') / (float) dotfound;
-			dotfound *= 10;
-		} //end if
+			value += digit / divisor;
+			divisor *= 10;
+		}
 		else
 		{
-			value = value * 10.0 + (float) (*string - '0');
-		} //end else
-		string++;
-	} //end while
+			value = value * 10.0 + digit;
+		}
+	}
 	return value;
 } //end of the function LibVarStringValue
 //===========================================================================
@@ -230,6 +227,17 @@ float LibVarValue( const char *var_name, const char *value )
 	v = LibVar( var_name, value );
 	return v->value;
 } //end of the function LibVarValue
+
+int LibVarCount(const char *name, const char *fallback, int maximum)
+{
+	const libvar_t *var = LibVar(name, fallback);
+	if (var->value >= 1 && static_cast<double>(var->value) <= maximum)
+		return static_cast<int>(var->value);
+
+	botimport.Print(PRT_WARNING, "Invalid %s '%s', using %s\n", name, var->string, fallback);
+	LibVarSet(name, fallback);
+	return static_cast<int>(var->value);
+}
 //===========================================================================
 //
 // Parameter:				-

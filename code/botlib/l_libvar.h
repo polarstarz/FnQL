@@ -53,6 +53,8 @@ float LibVarGetValue( const char *var_name );
 libvar_t *LibVar( const char *var_name, const char *value );
 //creates the library variable if not existing already and returns the value
 float LibVarValue( const char *var_name, const char *value );
+// Validate a positive allocation count before converting from float to int.
+int LibVarCount(const char *name, const char *fallback, int maximum);
 //creates the library variable if not existing already and returns the value string
 const char *LibVarString( const char *var_name, const char *value );
 //sets the library variable

@@ -129,7 +129,7 @@ static void FreeFuzzySeperators_r(fuzzyseperator_t *fs)
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-static void FreeWeightConfig2(weightconfig_t *config)
+static void DestroyWeightConfig(weightconfig_t *config)
 {
 	int i;
 
@@ -139,7 +139,7 @@ static void FreeWeightConfig2(weightconfig_t *config)
 		if (config->weights[i].name) FreeMemory(config->weights[i].name);
 	} //end for
 	FreeMemory(config);
-} //end of the function FreeWeightConfig2
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -148,8 +148,8 @@ static void FreeWeightConfig2(weightconfig_t *config)
 //===========================================================================
 void FreeWeightConfig(weightconfig_t *config)
 {
-	if (!LibVarGetValue("bot_reloadcharacters")) return;
-	FreeWeightConfig2(config);
+	// The reload setting can change while bots still share a cached config.
+	if (config && !config->cached) DestroyWeightConfig(config);
 } //end of the function FreeWeightConfig
 //===========================================================================
 //
@@ -168,6 +168,12 @@ static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 	lastfs = nullptr;
 	if (!PC_ExpectTokenString(source, "(")) return nullptr;
 	if (!PC_ExpectTokenType(source, TT_NUMBER, TT_INTEGER, &token)) return nullptr;
+	// Both Quake Live and FnQL-game pass int inventory[MAX_ITEMS] (256).
+	if (token.intvalue >= 256)
+	{
+		SourceError(source, "inventory index %lu out of range", token.intvalue);
+		return nullptr;
+	}
 	index = token.intvalue;
 	if (!PC_ExpectTokenString(source, ")")) return nullptr;
 	if (!PC_ExpectTokenString(source, "{")) return nullptr;
@@ -237,6 +243,7 @@ static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 			else
 			{
 				SourceError(source, "invalid name %s", token.string);
+				FreeFuzzySeperators_r(firstfs);
 				return nullptr;
 			} //end else
 			if (newindent)
@@ -284,7 +291,7 @@ static fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 //===========================================================================
 weightconfig_t *ReadWeightConfig(const char *filename)
 {
-	int newindent, avail = 0, n;
+	int newindent, avail = -1, n;
 	token_t token;
 	source_t *source;
 	fuzzyseperator_t *fs;
@@ -297,7 +304,6 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 
 	if (!LibVarGetValue("bot_reloadcharacters"))
 	{
-		avail = -1;
 		for( n = 0; n < MAX_WEIGHT_FILES; n++ )
 		{
 			config = weightFileList[n];
@@ -351,8 +357,9 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 				return nullptr;
 			} //end if
 			StripDoubleQuotes(token.string);
-			config->weights[config->numweights].name = botlib::ClearedAlloc<char>(strlen(token.string) + 1);
-			strcpy(config->weights[config->numweights].name, token.string);
+			// Include the unfinished entry in cleanup on every parse failure.
+			weight_t &weight = config->weights[config->numweights++];
+			weight.name = botlib::CopyString(token.string);
 			if (!PC_ExpectAnyToken(source, &token))
 			{
 				FreeWeightConfig(config);
@@ -379,7 +386,7 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 					FreeSource(source);
 					return nullptr;
 				} //end if
-				config->weights[config->numweights].firstseperator = fs;
+				weight.firstseperator = fs;
 			} //end if
 			else if (!strcmp(token.string, "return"))
 			{
@@ -395,7 +402,7 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 					FreeSource(source);
 					return nullptr;
 				} //end if
-				config->weights[config->numweights].firstseperator = fs;
+				weight.firstseperator = fs;
 			} //end else if
 			else
 			{
@@ -413,7 +420,6 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 					return nullptr;
 				} //end if
 			} //end if
-			config->numweights++;
 		} //end if
 		else
 		{
@@ -434,8 +440,9 @@ weightconfig_t *ReadWeightConfig(const char *filename)
 	} //end if
 #endif //DEBUG
 	//
-	if (!LibVarGetValue("bot_reloadcharacters"))
+	if (avail >= 0)
 	{
+		config->cached = true;
 		weightFileList[avail] = config;
 	} //end if
 	//
@@ -917,7 +924,7 @@ void BotShutdownWeights(void)
 	{
 		if (weightFileList[i])
 		{
-			FreeWeightConfig2(weightFileList[i]);
+			DestroyWeightConfig(weightFileList[i]);
 			weightFileList[i] = nullptr;
 		} //end if
 	} //end for
